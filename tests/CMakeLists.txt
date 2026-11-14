@@ -179,6 +179,8 @@ add_executable(dosbox_tests
     webserver_memory_paging_tests.cpp
     guest_memory_callers_tests.cpp
     expected_tests.cpp
+    archive_iso_names_tests.cpp
+    archive_cd_track_tests.cpp
     webserver_dos_map_tests.cpp
     webserver_io_port_tests.cpp
     webserver_cpu_write_tests.cpp

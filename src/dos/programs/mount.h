@@ -84,6 +84,9 @@ struct MountParameters {
 	// names each image member by its archive, not the cache copy.
 	std::string shown_path                          = "";
 	std::map<std::string, std::string> member_shown = {};
+	// ada-deu0: the member path each image came from (`game.isz/game.iso`,
+	// `coll.zip/cd/x.iso`).
+	std::map<std::string, std::string> member_source = {};
 	// Design D8: -run with its optional name, -exit to leave after it.
 	std::optional<std::string> run = {};
 	bool run_exit                  = false;
@@ -115,10 +118,12 @@ public:
 	// A mount line built inside the emulator (SUBST), with Run()'s guard.
 	void RunLine(std::unique_ptr<CommandLine> line, PathText path_text);
 
-	// The host path a DOS path on a local or an archive drive names: its raw
-	// bytes as the drive lists them first, then G13's code page reading; ""
-	// when neither exists. On an archive drive a member is a chain path.
+	// The host path a DOS path names on a local, an archive or a CD drive: the
+	// drive's own bytes first, then their code page reading; "" for neither.
 	static std::string HostPathOfDosPath(const std::string& dos_path);
+
+	// A file on a CD drive whose image MOUNT cannot open to reach it (ada-deu0).
+	static bool IsOnCdWithoutChain(const std::string& dos_path);
 
 	std::optional<MountParameters> ProcessArguments(
 	        CommandLine* cmd, PathText path_text = PathText::Dos);

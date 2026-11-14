@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText:  2002-2021 The DOSBox Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #include "dos/drives.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <string>
 
 #include "cdrom.h"
 #include "dos/dos_system.h"
@@ -371,6 +374,18 @@ bool isoDrive::FileExists(const char *name) {
 	return (lookup(&de, name) && !IS_DIR(FLAGS1));
 }
 
+std::optional<std::pair<uint32_t, uint32_t>> isoDrive::FileExtent(const char* name)
+{
+	isoDirEntry de = {};
+	if (!lookup(&de, name) || IS_DIR(FLAGS1)) {
+		return {};
+	}
+	// The entry is packed: copy the fields before a pair binds them.
+	const uint32_t extent = EXTENT_LOCATION(de);
+	const uint32_t size   = DATA_LENGTH(de);
+	return std::pair(extent, size);
+}
+
 uint8_t isoDrive::GetMediaByte(void) {
 	return mediaid;
 }
@@ -477,6 +492,25 @@ inline bool isoDrive::readSector(uint8_t *buffer, uint32_t sector) {
 	return CDROM::cdroms[subUnit]->ReadSector(buffer, false, sector);
 }
 
+// DOS pads a name and an extension with spaces, so an 8.3 cut that ends in
+// one ("INDIANA .G") is the name DOS types as INDIANA.G (ada-deu0).
+static void trim_dos_padding(char* ident)
+{
+	std::string name = ident;
+	const auto dot   = name.find('.');
+	auto base        = name.substr(0, dot);
+	auto extension   = dot == std::string::npos ? std::string() : name.substr(dot);
+	while (!base.empty() && base.back() == ' ') {
+		base.pop_back();
+	}
+	while (extension.size() > 1 && extension.back() == ' ') {
+		extension.pop_back();
+	}
+	name = base + extension;
+	std::copy(name.begin(), name.end(), ident);
+	ident[name.size()] = '\0';
+}
+
 int isoDrive :: readDirEntry(isoDirEntry *de, uint8_t *data) {
 	// copy data into isoDirEntry struct, data[0] = length of DirEntry
 //	if (data[0] > sizeof(isoDirEntry)) return -1;//check disabled as isoDirentry is currently 258 bytes large. So it always fits
@@ -519,6 +553,7 @@ int isoDrive :: readDirEntry(isoDirEntry *de, uint8_t *data) {
 			snprintf(sub_ident, maxlen, "%s", dotpos);
 		}
 	} else if (strlen((char*)de->ident)>8) de->ident[8]=0;
+	trim_dos_padding(reinterpret_cast<char*>(de->ident));
 	return de->length;
 }
 

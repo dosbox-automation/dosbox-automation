@@ -6,6 +6,7 @@
 #include "dos/programs/mount.h"
 
 #include "archive_fixtures.h"
+#include "cd_image_fixtures.h"
 #include "config/setup.h"
 #include "dos/archive/archive_cache.h"
 #include "dos/archive/archive_helper_client.h"
@@ -292,6 +293,18 @@ protected:
 	{
 		return std::dynamic_pointer_cast<UnionDrive>(
 		        Drives.at(drive_index(letter)));
+	}
+	// D: from a disc holding iso-names/joliet.iso (ada-deu0).
+	void ExpectCdDriveReachesItsZips(const std::string& chain_head)
+	{
+		EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"),
+		          chain_head + "/SHORT.ZIP");
+		EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\ADVENT\\LONG_GAM.ZIP"),
+		          chain_head + "/ADVENT/Long Game Name.zip");
+		EXPECT_FALSE(MOUNT::IsOnCdWithoutChain("D:\\SHORT.ZIP"));
+		ASSERT_TRUE(Mount("F D:\\ADVENT\\LONG_GAM.ZIP").has_value());
+		ASSERT_TRUE(DriveAt('F'));
+		EXPECT_TRUE(DriveAt('F')->FileExists("LONG.TXT"));
 	}
 
 	// A cache entry of a mounted and unmounted tar.gz, aged past the TTL.
@@ -2926,6 +2939,324 @@ TEST_F(MountArchiveTest, AFileInTheSidecarMapsToItsHostCopy)
 	const auto mapped = MOUNT::HostPathOfDosPath("E:\\GAME.EXE");
 	EXPECT_TRUE(std::filesystem::is_regular_file(mapped)) << mapped;
 	EXPECT_EQ(std::filesystem::path(mapped).filename(), "GAME.EXE");
+}
+
+// ada-deu0: a CD drive shows the primary names cut to 8.3; its file is
+// reached as the chain level under the name libarchive reads on the disc.
+static std::filesystem::path NamesDisc(const std::filesystem::path& tmp, const std::string& name,
+                              const std::string& as = {})
+{
+	const auto disc = tmp / (as.empty() ? name : as);
+	std::filesystem::copy_file(std::filesystem::path("tests/files/archives/iso-names") / name, disc);
+	return disc;
+}
+
+static std::string ChainOf(const std::filesystem::path& disc, const std::string& inside)
+{
+	return ArchiveMount::PathToUtf8(
+	        ArchiveMount::PathWithChain(std::filesystem::canonical(disc), inside));
+}
+
+TEST_F(MountArchiveTest, ADosNameOnACdDriveMapsToItsJolietChainPath)
+{
+	const auto disc = NamesDisc(tmp, "joliet.iso");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"), ChainOf(disc, "SHORT.ZIP"));
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\ADVENT\\LONG_GAM.ZIP"),
+	          ChainOf(disc, "ADVENT/Long Game Name.zip"));
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\LONG_FOL\\GAME.ZIP"),
+	          ChainOf(disc, "Long Folder/Game.zip"));
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\NONE.ZIP"), "");
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\ADVENT"), "");
+}
+
+TEST_F(MountArchiveTest, APrimaryOnlyDiscMapsToItsOwnNames)
+{
+	const auto disc = NamesDisc(tmp, "primary.iso");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\ADVENT\\LONG_GAM.ZIP"),
+	          ChainOf(disc, "ADVENT/LONG_GAM.ZIP"));
+	ASSERT_TRUE(Mount("F D:\\ADVENT\\LONG_GAM.ZIP").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("LONG.TXT"));
+}
+
+TEST_F(MountArchiveTest, AnArchiveOnACdDriveMountsFromItsDosName)
+{
+	const auto disc = NamesDisc(tmp, "joliet.iso");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	DOS_SetDefaultDrive(drive_index('D'));
+
+	// TearDown unmounts A, D, E and F only; DriveManager outlives the logger.
+	ASSERT_TRUE(Mount("E SHORT.ZIP").has_value());
+	ASSERT_TRUE(DriveAt('E'));
+	EXPECT_TRUE(DriveAt('E')->FileExists("SHORT.TXT"));
+
+	ASSERT_TRUE(Mount("F ADVENT\\LONG_GAM.ZIP -t archive").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("LONG.TXT"));
+
+	UnmountHelper('F');
+	ASSERT_TRUE(Mount("F D:\\LONG_FOL\\GAME.ZIP").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("FOLDER.TXT"));
+}
+
+TEST_F(MountArchiveTest, ARockRidgeDiscMountsTheNameJolietCutShort)
+{
+	const auto disc = NamesDisc(tmp, "rockridge.iso");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	ASSERT_TRUE(Mount("F D:\\ADVENT\\A_VERY_L.ZIP").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("LONGEST.TXT"));
+}
+
+// A cue sheet's data track and a raw image are chain levels as well.
+TEST_F(MountArchiveTest, AZipOnACueSheetsDataTrackMountsByItsHostPath)
+{
+	namespace Cd  = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto cue = Cd::WriteCueDisc(tmp, "disc", iso, Cd::Layout::Mode2Xa, "MODE2/2336");
+	ASSERT_TRUE(Mount("F " + cue.string() + "/SHORT.ZIP").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("SHORT.TXT"));
+}
+
+TEST_F(MountArchiveTest, AZipOnARawIsoMountsByItsHostPath)
+{
+	namespace Cd  = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	Cd::WriteBytes(tmp / "raw.iso", Cd::Wrap(iso, Cd::Layout::Mode2Raw));
+	ASSERT_TRUE(Mount("F " + (tmp / "raw.iso").string() + "/SHORT.ZIP").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("SHORT.TXT"));
+}
+
+// An ISZ shows its one image as <name>.iso; that ISO is a level.
+TEST_F(MountArchiveTest, AZipOnAnIszMountsThroughItsImage)
+{
+	namespace Cd     = CdImageFixtures;
+	const auto iso    = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto packed = ArchiveFixtures::MakeIsz(std::string(iso.begin(), iso.end()),
+	                                             ArchiveFixtures::IszChunk::Zlib);
+	ArchiveFixtures::WriteBytes(tmp / "game.isz",
+	                            std::vector<uint8_t>(packed.begin(), packed.end()));
+	ASSERT_TRUE(Mount("F " + (tmp / "game.isz").string() + "/game.iso/SHORT.ZIP").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("SHORT.TXT"));
+}
+
+// The name of a disc's file is remembered between MOUNT's lookups; a disc
+// whose bytes changed at the same path is read again.
+TEST_F(MountArchiveTest, ADiscChangedAtTheSamePathIsNamedAfresh)
+{
+	const auto disc = NamesDisc(tmp, "joliet.iso");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"),
+	          ChainOf(disc, "SHORT.ZIP"));
+	UnmountHelper('D');
+
+	auto bytes = ArchiveFixtures::ReadAll(disc);
+	const std::string from("\0S\0H\0O\0R\0T\0.\0Z\0I\0P", 18);
+	const std::string to("\0S\0H\0O\0R\0T\0Z\0I\0P\0.", 18);
+	const auto at = bytes.find(from);
+	ASSERT_NE(at, std::string::npos);
+	bytes.replace(at, from.size(), to);
+	const auto stamp = std::filesystem::last_write_time(disc);
+	std::ofstream(disc, std::ios::binary | std::ios::trunc)
+	        .write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+	std::filesystem::last_write_time(disc, stamp + std::chrono::seconds(2));
+
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"),
+	          ChainOf(disc, "SHORTZIP."));
+}
+
+// RRIP 4.1.5: the CD drive shows the relocated folder under RR_MOVED;
+// libarchive lists it where its CL record stands.
+TEST_F(MountArchiveTest, ADeepRockRidgeFolderMountsUnderItsListedPath)
+{
+	const auto disc = NamesDisc(tmp, "deep.iso");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\RR_MOVED\\EIGHT\\DEEP_GAM.ZIP"),
+	          ChainOf(disc, "one/two/three/four/five/six/seven/eight/Deep Game.zip"));
+	ASSERT_TRUE(Mount("F D:\\RR_MOVED\\EIGHT\\DEEP_GAM.ZIP").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("DEEP.TXT"));
+}
+
+// Some mastering tools keep spaces in primary names: the 8.3 cut of
+// "INDIANA JONES FATE.TGZ" is the name DOS types, INDIANA.TGZ.
+TEST_F(MountArchiveTest, AnEightThreeCutEndingInASpaceIsTheTypedName)
+{
+	const auto disc = NamesDisc(tmp, "spaces.iso");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	ASSERT_TRUE(Drives.at(drive_index('D')));
+	EXPECT_TRUE(Drives.at(drive_index('D'))->FileExists("ADVENT\\INDIANA.TGZ"));
+	ASSERT_TRUE(Mount("F D:\\ADVENT\\INDIANA.TGZ").has_value());
+	ASSERT_TRUE(DriveAt('F'));
+	EXPECT_TRUE(DriveAt('F')->FileExists("INDY.TXT"));
+}
+
+// A .img name is no chain level, whatever its bytes; MOUNT says why.
+TEST_F(MountArchiveTest, AFileOnACdDriveFromAnotherImageMapsToNothing)
+{
+	const auto disc = NamesDisc(tmp, "joliet.iso", "disc.img");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	ASSERT_TRUE(Drives.at(drive_index('D')));
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"), "");
+	EXPECT_TRUE(MOUNT::IsOnCdWithoutChain("D:\\SHORT.ZIP"));
+	EXPECT_FALSE(MOUNT::IsOnCdWithoutChain("D:\\NONE.ZIP"));
+	EXPECT_FALSE(Mount("F D:\\SHORT.ZIP").has_value() && DriveAt('F'));
+}
+
+TEST_F(MountArchiveTest, AFileOnACdDriveFromAnIsoHasAChain)
+{
+	const auto disc = NamesDisc(tmp, "joliet.iso");
+	ASSERT_TRUE(Mount("D " + disc.string() + " -t iso").has_value());
+	EXPECT_FALSE(MOUNT::IsOnCdWithoutChain("D:\\SHORT.ZIP"));
+}
+
+// ada-deu0: every CD drive mounted from an image names its files
+// under the image the person mounted, whatever form the disc is stored in.
+static std::string CanonicalUtf8(const std::filesystem::path& path)
+{
+	return ArchiveMount::PathToUtf8(std::filesystem::canonical(path));
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromACookedCueReachesItsZips)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto cue = Cd::WriteCueDisc(
+	        tmp, "disc", iso, Cd::Layout::Mode1Cooked, "MODE1/2048");
+	ASSERT_TRUE(Mount("D " + cue.string() + " -t iso").has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(cue));
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromAMode1RawCueReachesItsZips)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto cue = Cd::WriteCueDisc(tmp, "disc", iso, Cd::Layout::Mode1Raw, "MODE1/2352");
+	ASSERT_TRUE(Mount("D " + cue.string() + " -t iso").has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(cue));
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromAMode2RawCueReachesItsZips)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto cue = Cd::WriteCueDisc(tmp, "disc", iso, Cd::Layout::Mode2Raw, "MODE2/2352");
+	ASSERT_TRUE(Mount("D " + cue.string() + " -t iso").has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(cue));
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromARawIsoReachesItsZips)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	Cd::WriteBytes(tmp / "raw.iso", Cd::Wrap(iso, Cd::Layout::Mode1Raw));
+	ASSERT_TRUE(Mount("D " + (tmp / "raw.iso").string() + " -t iso").has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(tmp / "raw.iso"));
+}
+
+// The drive reads the cache copy; its files are named under the
+// path the person typed.
+TEST_F(MountArchiveTest, ACdDriveFromAnIszReachesItsZipsThroughTheIsz)
+{
+	namespace Cd      = CdImageFixtures;
+	const auto iso    = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto packed = ArchiveFixtures::MakeIsz(std::string(iso.begin(),
+	                                                         iso.end()),
+	                                             ArchiveFixtures::IszChunk::Zlib);
+	ArchiveFixtures::WriteBytes(tmp / "game.isz",
+	                            std::vector<uint8_t>(packed.begin(),
+	                                                 packed.end()));
+	ASSERT_TRUE(Mount("D " + (tmp / "game.isz").string()).has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(tmp / "game.isz") + "/game.iso");
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromACompressedIsoReachesItsZipsThroughIt)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto xz  = tmp / "game.iso.xz";
+	ASSERT_TRUE(
+	        WriteCompressed(xz, Filter::Xz, std::string(iso.begin(), iso.end())));
+	ASSERT_TRUE(Mount("D " + xz.string() + " -t iso").has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(xz) + "/game.iso");
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromAnIsoInAZipReachesItsZipsThroughTheZip)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto zip = Built("discs.zip",
+	                       Kind::ZipStored,
+	                       {{"cd/", "", true}, {"cd/disc.iso", std::string(iso.begin(), iso.end())}});
+	ASSERT_TRUE(Mount("D " + zip.string() + "/cd/disc.iso").has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(zip) + "/cd/disc.iso");
+}
+
+// A chain level inside an archive is read as libarchive reads it: a cue has
+// no bin beside it there, and a raw track is no ISO volume.
+TEST_F(MountArchiveTest, ACdDriveFromACueInAZipSaysWhyItCannot)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto zip = Built(
+	        "discs.zip",
+	        Kind::ZipStored,
+	        {{"cd/", "", true},
+	         {"cd/track.bin", std::string(iso.begin(), iso.end())},
+	         {"cd/game.cue",
+	          "FILE \"track.bin\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n"}});
+	ASSERT_TRUE(Mount("D " + zip.string() + "/cd/game.cue").has_value());
+	ASSERT_TRUE(Drives.at(drive_index('D')));
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"), "");
+	EXPECT_TRUE(MOUNT::IsOnCdWithoutChain("D:\\SHORT.ZIP"));
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromAnIsoNamedImgInAZipSaysWhyItCannot)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto zip = Built("discs.zip",
+	                       Kind::ZipStored,
+	                       {{"cd/", "", true}, {"cd/disc.img", std::string(iso.begin(), iso.end())}});
+	ASSERT_TRUE(Mount("D " + zip.string() + "/cd/disc.img -t iso").has_value());
+	ASSERT_TRUE(Drives.at(drive_index('D')));
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"), "");
+	EXPECT_TRUE(MOUNT::IsOnCdWithoutChain("D:\\SHORT.ZIP"));
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromARawIsoInAZipSaysWhyItCannot)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto raw = Cd::Wrap(iso, Cd::Layout::Mode1Raw);
+	const auto zip = Built("discs.zip",
+	                       Kind::ZipStored,
+	                       {{"cd/", "", true}, {"cd/raw.iso", std::string(raw.begin(), raw.end())}});
+	ASSERT_TRUE(Mount("D " + zip.string() + "/cd/raw.iso").has_value());
+	ASSERT_TRUE(Drives.at(drive_index('D')));
+	EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"), "");
+	EXPECT_TRUE(MOUNT::IsOnCdWithoutChain("D:\\SHORT.ZIP"));
+}
+
+// Inside an archive only a plain ISO goes on in a path: a raw track's cache
+// copy is no archive.
+TEST_F(MountArchiveTest, ARawIsoInsideAnArchiveDoesNotGoOn)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto raw = Cd::Wrap(iso, Cd::Layout::Mode1Raw);
+	const auto zip = Built("discs.zip",
+	                       Kind::ZipStored,
+	                       {{"cd/", "", true}, {"cd/raw.iso", std::string(raw.begin(), raw.end())}});
+	EXPECT_FALSE(Mount("F " + zip.string() + "/cd/raw.iso/SHORT.ZIP").has_value());
+	EXPECT_FALSE(Drives.at(drive_index('F')));
 }
 
 TEST_F(MountArchiveTest, RunOnADriveNotMountedRunsNothing)

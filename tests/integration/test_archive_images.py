@@ -11,6 +11,7 @@ import gzip
 import io
 import lzma
 import os
+import shutil
 import struct
 import time
 import zipfile
@@ -662,6 +663,135 @@ def test_a_floppy_inside_a_zip_inside_an_iso_boots(dosbox_e2e, tmp_path):
         settings=settings_for(tmp_path),
     )
     wait_text(inst.client, "ARCHIVE BOOT OK", timeout=20.0)
+    inst.shutdown()
+
+
+ISO_NAMES = Path(__file__).resolve().parents[1] / "files" / "archives" / "iso-names"
+
+
+def wait_file_with(path: Path, needle: bytes, timeout=20.0) -> bytes:
+    deadline = time.monotonic() + timeout
+    data = b""
+    while time.monotonic() < deadline:
+        if path.is_file():
+            data = path.read_bytes()
+            if needle in data:
+                return data
+        time.sleep(0.2)
+    raise AssertionError(f"{needle!r} not in {path}: {data!r}")
+
+
+def cd_drive_lines(g: Path, disc: Path) -> list[str]:
+    return [f"mount c {g}", f"mount d {disc} -t cdrom", "d:"]
+
+
+def test_an_archive_on_a_cd_drive_mounts_by_its_dos_name(dosbox_e2e, tmp_path):
+    """ada-deu0: the CD drive shows 8.3 primary names, the disc's zips carry
+    Joliet names; MOUNT typed on the CD drive reaches them all the same."""
+    g = tmp_path / "g"
+    g.mkdir(parents=True, exist_ok=True)
+    disc = g / "joliet.iso"
+    shutil.copy2(ISO_NAMES / "joliet.iso", disc)
+    inst = dosbox_e2e(
+        autoexec_lines=[
+            *cd_drive_lines(g, disc),
+            "mount e SHORT.ZIP",
+            "mount f ADVENT\\LONG_GAM.ZIP",
+            "dir e:\\ > c:\\e.txt",
+            "dir f:\\ > c:\\f.txt",
+        ],
+        conf_dir=g,
+        settings=settings_for(tmp_path),
+    )
+    wait_file_with(g / "E.TXT", b"SHORT    TXT")
+    wait_file_with(g / "F.TXT", b"LONG     TXT")
+    inst.shutdown()
+
+
+def mode2_track(iso: bytes) -> bytes:
+    """MODE2/2352 form 1 sectors around a 2048-byte ISO (ECMA-130 14, CD-ROM
+    XA subheader); EDC and ECC stay zero, nothing on the mount path reads them."""
+    sync = b"\x00" + b"\xff" * 10 + b"\x00"
+    sub = bytes([0, 0, 0x08, 0, 0, 0, 0x08, 0])
+    out = bytearray()
+    for lba in range(len(iso) // 2048):
+        at = lba + 150
+        msf = bytes(int(str(v), 16) for v in (at // 4500, (at // 75) % 60, at % 75))
+        out += sync + msf + b"\x02" + sub + iso[lba * 2048:(lba + 1) * 2048] + bytes(280)
+    return bytes(out)
+
+
+def assert_cd_drive_reaches_its_zips(dosbox_e2e, tmp_path, g: Path, disc: Path):
+    inst = dosbox_e2e(
+        autoexec_lines=[
+            *cd_drive_lines(g, disc),
+            "mount e SHORT.ZIP",
+            "mount f ADVENT\\LONG_GAM.ZIP",
+            "dir e:\\ > c:\\e.txt",
+            "dir f:\\ > c:\\f.txt",
+        ],
+        conf_dir=g,
+        settings=settings_for(tmp_path),
+    )
+    wait_file_with(g / "E.TXT", b"SHORT    TXT")
+    wait_file_with(g / "F.TXT", b"LONG     TXT")
+    inst.shutdown()
+
+
+def test_an_archive_on_a_cue_cd_drive_mounts_by_its_dos_name(dosbox_e2e, tmp_path):
+    """ada-deu0: a cue/bin disc's zips by the names DIR shows."""
+    g = tmp_path / "g"
+    g.mkdir(parents=True, exist_ok=True)
+    (g / "disc.bin").write_bytes(mode2_track((ISO_NAMES / "joliet.iso").read_bytes()))
+    disc = g / "disc.cue"
+    disc.write_text('FILE "disc.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
+    assert_cd_drive_reaches_its_zips(dosbox_e2e, tmp_path, g, disc)
+
+
+def test_an_archive_on_an_isz_cd_drive_mounts_by_its_dos_name(dosbox_e2e, tmp_path):
+    """ada-deu0: the drive reads the cache copy, MOUNT goes through
+    the .isz the person mounted."""
+    g = tmp_path / "g"
+    g.mkdir(parents=True, exist_ok=True)
+    disc = g / "game.isz"
+    disc.write_bytes(isz_of((ISO_NAMES / "joliet.iso").read_bytes(), "zlib"))
+    assert_cd_drive_reaches_its_zips(dosbox_e2e, tmp_path, g, disc)
+
+
+def test_a_cd_name_cut_at_a_space_reads_and_mounts(dosbox_e2e, tmp_path):
+    """INDIANA JONES FATE.TGZ shows as INDIANA.TGZ, and COPY reaches it."""
+    g = tmp_path / "g"
+    g.mkdir(parents=True, exist_ok=True)
+    disc = g / "spaces.iso"
+    shutil.copy2(ISO_NAMES / "spaces.iso", disc)
+    inst = dosbox_e2e(
+        autoexec_lines=[
+            *cd_drive_lines(g, disc),
+            "copy ADVENT\\INDIANA.TGZ c:\\indy.tgz > c:\\copy.txt",
+            "mount e ADVENT\\INDIANA.TGZ",
+            "dir e:\\ > c:\\e.txt",
+        ],
+        conf_dir=g,
+        settings=settings_for(tmp_path),
+    )
+    wait_file_with(g / "E.TXT", b"INDY     TXT")
+    assert wait_file(g / "INDY.TGZ").read_bytes()[:2] == b"\x1f\x8b"
+    inst.shutdown()
+
+
+def test_a_cd_drive_from_another_image_says_how_to_mount(dosbox_e2e, tmp_path):
+    """A .img is no chain level; the refusal says to copy the file off."""
+    g = tmp_path / "g"
+    g.mkdir(parents=True, exist_ok=True)
+    disc = g / "disc.img"
+    shutil.copy2(ISO_NAMES / "joliet.iso", disc)
+    inst = dosbox_e2e(
+        autoexec_lines=[*cd_drive_lines(g, disc), "mount e SHORT.ZIP"],
+        conf_dir=g,
+        settings=settings_for(tmp_path),
+    )
+    wait_text(inst.client, "MOUNT cannot open to reach it")
+    wait_text(inst.client, "Copy it to another drive first.")
     inst.shutdown()
 
 

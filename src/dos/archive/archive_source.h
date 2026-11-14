@@ -71,12 +71,25 @@ struct StatPair {
 	int64_t mtime = 0;
 };
 
-// A byte range of a file read as an archive in its own right (nested
-// design N6). Offsets are absolute in the file the descriptor names.
+// A byte range of a file read as an archive of its own,
+// offsets absolute in the descriptor's file. With a sector size it is a CD
+// track view (ada-deu0): sectors from offset, user data at data_offset.
 struct ByteWindow {
-	int64_t offset = 0;
-	int64_t length = 0;
+	int64_t offset      = 0;
+	int64_t length      = 0;
+	int64_t sector_size = 0;
+	int64_t data_offset = 0;
 };
+
+// The window layouts: contiguous bytes (0, 0), or a CD sector layout of
+// ECMA-130 14 and CD-ROM XA.
+constexpr bool IsWindowLayout(const int64_t sector_size, const int64_t data_offset)
+{
+	return (sector_size == 0 && data_offset == 0) ||
+	       (sector_size == 2048 && data_offset == 0) ||
+	       (sector_size == 2352 && (data_offset == 16 || data_offset == 24)) ||
+	       (sector_size == 2336 && data_offset == 8);
+}
 
 // The in-process reader and the helper client both implement this, so
 // Phase 2's drive never knows which one serves it.

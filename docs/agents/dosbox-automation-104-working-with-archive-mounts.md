@@ -72,6 +72,7 @@ export DOSBOX_API_TOKEN=$TOKEN
 | Installer media, writes thrown away at unmount | `mount d setup.zip -pr -scratch` |
 | Floppy image inside an archive | `mount a game.zip/disks/disk1.img -pr` |
 | CD image inside an archive | `mount d game.zip/cd/game.iso -pr` |
+| Archive on a CD drive (`.iso`, `.cue`, `.isz`) | `mount e D:\GAMES\GAME.ZIP` |
 | Start a program after the mount | `mount c game.zip -pr -run KEEN4E` |
 | Start the one program, or open the menu | `mount c game.zip -pr -run` |
 
@@ -95,6 +96,17 @@ export DOSBOX_API_TOKEN=$TOKEN
   instead of unpacked.
 - Nested: `mount c collection.zip/keen4.zip` mounts the inner zip; up to three
   archives deep.
+- A disc in the path: `mount e disc.iso/GAMES/GAME.ZIP`. On disk the disc may
+  also be a cue sheet or a raw `.iso` (`game.cue/GAMES/GAME.ZIP`, first data
+  track); an `.isz` or a compressed `.iso` (`.iso.xz`, `.gz`, `.bz2`, `.zst`)
+  holding a plain ISO names its one image: `game.isz/game.iso/...`.
+  Inside an archive only a plain ISO named `.iso` goes on.
+- On a CD drive the DOS name works too (`mount e D:\GAMES\GAME.ZIP`); MOUNT
+  finds the file under its Joliet or Rock Ridge name. Works for a drive from
+  `.iso` or `.cue`, from `.isz` or `.iso.xz` holding a plain ISO, or from a
+  plain `.iso` inside an archive. MOUNT refuses it for `.mds`, `.bin` or `.img`
+  named directly, a High Sierra disc, a container holding a raw image, and a
+  cue or raw image inside an archive: copy the archive to another drive first.
 
 ## Where writes go
 

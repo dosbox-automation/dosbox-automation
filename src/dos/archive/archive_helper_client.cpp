@@ -19,6 +19,7 @@
 
 #include "augra/log.h"
 #include "dos/archive/archive_activity.h"
+#include "dos/archive/cd_track.h"
 #include "dos/archive/descriptor.h"
 #include "dos/archive/head_sniff.h"
 #include "dos/archive/helper_protocol.h"
@@ -276,6 +277,8 @@ struct ArchiveHelperClient::Impl {
 		request.limits        = limits;
 		request.window_offset = window.offset;
 		request.window_length = window.length;
+		request.window_sector_size = window.sector_size;
+		request.window_data_offset = window.data_offset;
 #if defined(WIN32)
 		// SDL spawns with inheritance on, so the child sees this value.
 		// Another spawn in the window before CreateProcess inherits it
@@ -588,18 +591,25 @@ ArchiveHelperClient::OpenResult ArchiveHelperClient::Open(
 	if (client->impl->options.helper_path.empty()) {
 		client->impl->options.helper_path = DefaultHelperPath();
 	}
-	client->impl->archive_fd = OpenReadOnlyShared(path);
+	// For a cue sheet the helper reads its bin, not the cue (ada-deu0).
+	const auto track         = CdTrackWindow(path);
+	client->impl->archive_fd = track ? OpenRegularFileNoFollow(track->file)
+	                                 : OpenReadOnlyShared(path);
 	if (client->impl->archive_fd < 0) {
 		result.error  = Error::OpenFailed;
 		result.detail = "open failed";
 		return result;
+	}
+	if (track) {
+		client->impl->window = track->window;
 	}
 	std::error_code size_ec     = {};
 	Activity::Snapshot identify = {};
 	identify.kind               = Activity::Kind::Identifying;
 	identify.archive            = PathToUtf8(path.stem());
 	const auto on_disk          = std::filesystem::file_size(path, size_ec);
-	identify.bytes_total = size_ec ? 0 : static_cast<int64_t>(on_disk);
+	identify.bytes_total        = track ? track->window.length
+	                                    : (size_ec ? 0 : static_cast<int64_t>(on_disk));
 	const Activity::Guard guard(identify);
 	result.error = client->impl->Spawn(true, &result.detail);
 	if (result.error != Error::None) {

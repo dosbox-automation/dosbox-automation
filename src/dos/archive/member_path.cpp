@@ -3,6 +3,8 @@
 //
 #include "dos/archive/member_path.h"
 
+#include "dos/archive/cd_track.h"
+
 #include "dos/archive/descriptor.h"
 #include "dos/archive/head_sniff.h"
 
@@ -163,16 +165,9 @@ bool IsMemberHostFile(const std::filesystem::path& host_path)
 	if (IsArchiveFile(host_path)) {
 		return true;
 	}
-	if (!IsIsoName(lower_file_name(host_path))) {
-		return false;
-	}
-	const int fd = OpenReadOnlyShared(host_path);
-	if (fd < 0) {
-		return false;
-	}
-	const auto sniff = SniffFile(fd);
-	CloseDescriptor(fd);
-	return sniff.kind == HeadKind::Iso9660;
+	// ada-deu0: a CD image whose data track holds an ISO volume, or
+	// a single-image container whose image the path goes on into (an ISZ).
+	return CdImageTrack(host_path).has_value() || IsSingleImageContainer(host_path);
 }
 
 bool IsArchiveFile(const std::filesystem::path& host_path)

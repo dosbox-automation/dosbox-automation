@@ -5,6 +5,7 @@
 # Its own library so the helper process (design D15) links it without the
 # DOS layer: nothing from dosboxcommon may go on this link line.
 add_library(archivereader STATIC
+  ../cd_companion.cpp
   ../dos_names.cpp
   archive_activity.cpp
   archive_cache.cpp
@@ -14,12 +15,14 @@ add_library(archivereader STATIC
   archive_reader.cpp
   archive_toml.cpp
   archive_tree.cpp
+  cd_track.cpp
   cp437.cpp
   cue_rewrite.cpp
   descriptor.cpp
   entry_names.cpp
   exclusive_file.cpp
   head_sniff.cpp
+  iso_names.cpp
   member_path.cpp
   package_profile.cpp
   legacy_zip.cpp
@@ -33,7 +36,7 @@ add_library(archivereader STATIC
 )
 target_link_libraries(archivereader
   PUBLIC project_headers augra-log LibArchive::LibArchive ZLIB::ZLIB BZip2::BZip2
-  PRIVATE sha256
+  PRIVATE sha256 augra-disk-optical
 )
 # The engine gets NOMINMAX from dosbox_config.h, which this library does not
 # include; libarchive's headers pull in <windows.h> and its min/max macros.

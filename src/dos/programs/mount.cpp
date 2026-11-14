@@ -4,8 +4,10 @@
 // Copyright (C) 2026 dosbox-automation contributors
 
 #include "mount.h"
+#include "dos/archive/cd_track.h"
 #include "dos/archive/descriptor.h"
 #include "dos/archive/head_sniff.h"
+#include "dos/archive/iso_names.h"
 #include "dos/archive/member_path.h"
 #include "dos/archive/package_autoexec.h"
 #include "dos/programs/append.h"
@@ -442,8 +444,15 @@ bool MOUNT::MountImageIso(const MountParameters& params)
 	DriveManager::filesystem_images_t iso_images = {};
 	for (const auto& iso_path : params.paths) {
 		int error = -1;
-		iso_images.push_back(std::make_shared<isoDrive>(
-		        params.drive, iso_path.c_str(), params.mediaid, error));
+		const auto iso = std::make_shared<isoDrive>(params.drive,
+		                                            iso_path.c_str(),
+		                                            params.mediaid,
+		                                            error);
+		if (const auto found = params.member_source.find(iso_path);
+		    found != params.member_source.end()) {
+			iso->SetSourceChain(found->second);
+		}
+		iso_images.push_back(iso);
 
 		// error: report and leave
 		if (error) { //-V547
@@ -1195,13 +1204,112 @@ std::optional<std::string> TypedSwitchText(const MountParameters& params)
 	return text;
 }
 
+// A CD drive's disc as a chain level (ada-deu0): the track its names are
+// read from, and the path they are named under.
+struct CdLevel {
+	ArchiveMount::CdDataTrack track = {};
+	std::filesystem::path named     = {};
+};
+
+std::optional<CdLevel> CdLevelOf(const isoDrive& iso)
+{
+	const auto image = ArchiveMount::PathFromUtf8(iso.ImagePath());
+	if (!image) {
+		return {};
+	}
+	if (iso.SourceChain().empty()) {
+		const auto track = ArchiveMount::CdImageTrack(*image);
+		if (!track) {
+			return {};
+		}
+		auto ec = std::error_code();
+		const auto named = std::filesystem::weakly_canonical(*image, ec);
+		return CdLevel{*track, ec ? *image : named};
+	}
+	// Inside an archive a level is read as libarchive reads it: a cue has
+	// no bin beside it, and only a cooked track is an ISO volume.
+	const auto chain = ArchiveMount::PathFromUtf8(iso.SourceChain());
+	const auto track = ArchiveMount::ImageDataTrack(*image);
+	if (!chain || !track || track->sector_size != ArchiveMount::CookedSectorBytes ||
+	    !ArchiveMount::IsIsoName(ArchiveMount::PathToUtf8(chain->filename()))) {
+		return {};
+	}
+	return CdLevel{*track, *chain};
+}
+
+// The disc's directories are walked once while its file stays the same.
+struct WalkedName {
+	ArchiveMount::CdDataTrack track           = {};
+	uint32_t extent                           = 0;
+	uint32_t size                             = 0;
+	std::uintmax_t file_size                  = 0;
+	std::filesystem::file_time_type file_time = {};
+	std::optional<std::string> inside         = {};
+};
+
+std::optional<std::string> NameOnDisc(const ArchiveMount::CdDataTrack& track,
+                                      const uint32_t extent, const uint32_t size)
+{
+	static std::optional<WalkedName> last = {};
+	auto ec                               = std::error_code();
+	const auto file_size = std::filesystem::file_size(track.file, ec);
+	const auto file_time = ec ? std::filesystem::file_time_type{}
+	                          : std::filesystem::last_write_time(track.file, ec);
+	if (ec) {
+		last.reset();
+		return ArchiveMount::IsoPathOfExtent(ArchiveMount::CookedTrack(track),
+		                                     extent,
+		                                     size);
+	}
+	if (last && last->track.file == track.file &&
+	    last->track.first_byte == track.first_byte &&
+	    last->track.sector_size == track.sector_size &&
+	    last->track.data_offset == track.data_offset &&
+	    last->track.sectors == track.sectors && last->extent == extent &&
+	    last->size == size && last->file_size == file_size &&
+	    last->file_time == file_time) {
+		return last->inside;
+	}
+	auto inside = ArchiveMount::IsoPathOfExtent(ArchiveMount::CookedTrack(track),
+	                                            extent,
+	                                            size);
+	last = WalkedName{track, extent, size, file_size, file_time, inside};
+	return inside;
+}
+
+// A file on a CD drive, named as libarchive reads the disc: the drive shows
+// primary names cut to 8.3, the level knows Rock Ridge or Joliet.
+std::string IsoMemberPath(isoDrive& iso, const char* dos_name)
+{
+	const auto level = CdLevelOf(iso);
+	const auto file  = level ? iso.FileExtent(dos_name) : std::nullopt;
+	if (!file) {
+		return "";
+	}
+	const auto inside = NameOnDisc(level->track, file->first, file->second);
+	// A name that is no UTF-8 cannot join the path on Windows, and the
+	// chain would fall back to the disc image itself.
+	if (!inside || !ArchiveMount::PathFromUtf8(*inside)) {
+		return "";
+	}
+	return ArchiveMount::PathToUtf8(
+	        ArchiveMount::PathWithChain(level->named, *inside));
+}
+
 // A member's chain path never exists as a host file.
-bool IsOnArchiveDrive(const std::string& dos_path)
+bool IsOnChainDrive(const std::string& dos_path)
 {
 	auto fullname_buf = std::array<char, CROSS_LEN>{};
 	uint8_t drive_idx = 0;
-	return DOS_MakeName(dos_path.data(), fullname_buf.data(), &drive_idx) &&
-	       ArchiveDriveOf(Drives.at(drive_idx)) != nullptr;
+	if (!DOS_MakeName(dos_path.data(), fullname_buf.data(), &drive_idx)) {
+		return false;
+	}
+	const auto& drive = Drives.at(drive_idx);
+	if (ArchiveDriveOf(drive) != nullptr) {
+		return true;
+	}
+	const auto iso = std::dynamic_pointer_cast<isoDrive>(drive);
+	return iso && CdLevelOf(*iso).has_value();
 }
 
 } // namespace
@@ -1228,6 +1336,10 @@ std::string MOUNT::GetDosMappedHostPath(const std::string& dos_path)
 			return ArchiveMemberPath(Drives.at(drive_idx),
 			                         *archive,
 			                         fullname_buf.data());
+		}
+		if (const auto iso = std::dynamic_pointer_cast<isoDrive>(
+		            Drives.at(drive_idx))) {
+			return IsoMemberPath(*iso, fullname_buf.data());
 		}
 	}
 
@@ -1268,11 +1380,22 @@ std::string MOUNT::HostPathOfDosPath(const std::string& dos_path)
 		const auto mapped = GetDosMappedHostPath(reading);
 		struct stat test  = {};
 		if (!mapped.empty() && (stat(mapped.c_str(), &test) == 0 ||
-		                        IsOnArchiveDrive(reading))) {
+		                        IsOnChainDrive(reading))) {
 			return mapped;
 		}
 	}
 	return {};
+}
+
+bool MOUNT::IsOnCdWithoutChain(const std::string& dos_path)
+{
+	auto fullname_buf = std::array<char, CROSS_LEN>{};
+	uint8_t drive_idx = 0;
+	if (!DOS_MakeName(dos_path.data(), fullname_buf.data(), &drive_idx)) {
+		return false;
+	}
+	const auto iso = std::dynamic_pointer_cast<isoDrive>(Drives.at(drive_idx));
+	return iso && iso->FileExtent(fullname_buf.data()) && !CdLevelOf(*iso).has_value();
 }
 
 DirMountPolicy MOUNT::CurrentDirPolicy()
@@ -1387,6 +1510,15 @@ void MOUNT::ProcessPaths(const std::string first_path, MountParameters& params,
 	// Check first path on the host OS
 	struct stat test   = {};
 	const auto stat_ok = (stat(path_arg_1.c_str(), &test) == 0);
+
+	if (path_text == PathText::Dos && !stat_ok && IsOnCdWithoutChain(first_path)) {
+		NOTIFY_DisplayWarning(Notification::Source::Console,
+		                      "MOUNT",
+		                      "PROGRAM_MOUNT_CD_IMAGE_NOT_ISO",
+		                      params.shown_path.c_str());
+		params.is_image_mode = false;
+		return;
+	}
 
 	const auto target_is_dir  = stat_ok && S_ISDIR(test.st_mode);
 	const auto target_is_file = stat_ok && S_ISREG(test.st_mode);
@@ -1508,12 +1640,24 @@ void MOUNT::ProcessPaths(const std::string first_path, MountParameters& params,
 			// A file on an archive drive goes on as its member
 			// chain path; a host file of that name wins, as in
 			// ResolveHostPath.
-			if (path_text == PathText::Dos && IsOnArchiveDrive(typed) &&
+			if (path_text == PathText::Dos && IsOnChainDrive(typed) &&
 			    !local_drive_path_exists(cur_arg.c_str())) {
 				if (const auto mapped = HostPathOfDosPath(typed);
 				    !mapped.empty()) {
 					cur_arg = mapped;
 				}
+			}
+
+			if (path_text == PathText::Dos && IsOnCdWithoutChain(typed) &&
+			    !local_drive_path_exists(cur_arg.c_str())) {
+				NOTIFY_DisplayWarning(Notification::Source::Console,
+				                      "MOUNT",
+				                      "PROGRAM_MOUNT_CD_IMAGE_NOT_ISO",
+				                      HostText(typed).c_str());
+				params.paths.clear();
+				params.member_holds.clear();
+				params.is_image_mode = false;
+				return;
 			}
 
 			if (const auto lone = ArchiveMount::LoneImageMember(cur_arg)) {
@@ -1690,6 +1834,10 @@ bool MOUNT::AddArchiveMember(const ArchiveMount::MemberPath& member,
 		mounted += "/" + member.member;
 	}
 	params.member_shown[host] = mounted;
+	// A lone container names its image after itself.
+	params.member_source[host] = member.lone
+	                                   ? mounted + "/" + result.resolved->member_name
+	                                   : mounted;
 	return true;
 }
 
@@ -2571,6 +2719,11 @@ void MOUNT::AddMessages()
 	MSG_Add("PROGRAM_MOUNT_CDROMS_FOUND", "CD-ROMs found: %d\n");
 	MSG_Add("PROGRAM_MOUNT_ERROR_1", "Directory or file %s doesn't exist.\n");
 
+	MSG_Add("PROGRAM_MOUNT_CD_IMAGE_NOT_ISO",
+	        "%s is on a CD drive whose image MOUNT cannot open to reach it. MOUNT\n"
+	        "can do that for ISO 9660 discs as .iso or .cue images, for .isz and\n"
+	        "compressed .iso images of a plain ISO, and inside an archive only for\n"
+	        "a plain .iso. Copy it to another drive first.\n");
 	MSG_Add("PROGRAM_MOUNT_ERROR_2",
 	        "%s isn't a directory or valid image file.\n");
 

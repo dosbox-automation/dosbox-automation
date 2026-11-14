@@ -26,7 +26,8 @@ TEST(HelperProtocol, FrameHeaderIsTwelveBytesLittleEndian)
 	EXPECT_EQ(frame[1], 'B');
 	EXPECT_EQ(frame[2], 'A');
 	EXPECT_EQ(frame[3], 'H');
-	EXPECT_EQ(Version, 3); // 2a: a descriptor; nested design 2.1: a window
+	// Version 4: a window can be a CD track view (ada-deu0).
+	EXPECT_EQ(Version, 4);
 	EXPECT_EQ(frame[4], Version & 0xff);
 	EXPECT_EQ(frame[5], Version >> 8);
 	EXPECT_EQ(frame[6], static_cast<uint8_t>(Type::Materialize));
@@ -126,9 +127,9 @@ TEST(HelperProtocol, OpenRequestRoundTrips)
 	EXPECT_TRUE(out.descriptor_follows);
 	EXPECT_EQ(out.handle, 0x1122334455667788ull);
 	// The flag byte is 0 or 1, nothing else; it sits before the handle
-	// and the two window fields.
+	// and the four window fields.
 	auto bytes               = EncodeOpenRequest(in);
-	bytes[bytes.size() - 25] = 2;
+	bytes[bytes.size() - 41] = 2;
 	EXPECT_FALSE(DecodeOpenRequest(bytes, out));
 }
 
@@ -147,6 +148,48 @@ TEST(HelperProtocol, AnOpenRequestCarriesAWindow)
 	ASSERT_TRUE(DecodeOpenRequest(EncodeOpenRequest(whole), out));
 	EXPECT_EQ(out.window_offset, 0);
 	EXPECT_EQ(out.window_length, 0);
+}
+
+TEST(HelperProtocol, AnOpenRequestCarriesACdTrackView)
+{
+	auto in               = OpenRequest{};
+	in.path               = "disc.cue";
+	in.window_offset      = 150 * 2352;
+	in.window_length      = 188 * 2048;
+	in.window_sector_size = 2336;
+	in.window_data_offset = 8;
+	auto out              = OpenRequest{};
+	ASSERT_TRUE(DecodeOpenRequest(EncodeOpenRequest(in), out));
+	EXPECT_EQ(out.window_offset, 150 * 2352);
+	EXPECT_EQ(out.window_length, 188 * 2048);
+	EXPECT_EQ(out.window_sector_size, 2336);
+	EXPECT_EQ(out.window_data_offset, 8);
+}
+
+// ECMA-130 14 and CD-ROM XA give four layouts and no others.
+TEST(HelperProtocol, OnlyTheFourCdLayoutsPassDecode)
+{
+	const auto decodes = [](const int64_t sector_size, const int64_t data_offset,
+	                        const int64_t length) {
+		auto in               = OpenRequest{};
+		in.window_length      = length;
+		in.window_sector_size = sector_size;
+		in.window_data_offset = data_offset;
+		auto out              = OpenRequest{};
+		return DecodeOpenRequest(EncodeOpenRequest(in), out);
+	};
+	EXPECT_TRUE(decodes(0, 0, 4096));
+	EXPECT_TRUE(decodes(2048, 0, 4096));
+	EXPECT_TRUE(decodes(2352, 16, 4096));
+	EXPECT_TRUE(decodes(2352, 24, 4096));
+	EXPECT_TRUE(decodes(2336, 8, 4096));
+	EXPECT_FALSE(decodes(2336, 24, 4096));
+	EXPECT_FALSE(decodes(2352, 8, 4096));
+	EXPECT_FALSE(decodes(4096, 0, 4096));
+	EXPECT_FALSE(decodes(0, 16, 4096));
+	EXPECT_FALSE(decodes(2352, 16, 4097)) << "a track view holds whole sectors";
+	EXPECT_FALSE(decodes(-2352, 16, 4096));
+	EXPECT_FALSE(decodes(2352, 16, 0)) << "a track view without sectors";
 }
 
 TEST(HelperProtocol, ANegativeWindowIsRefusedAtDecode)

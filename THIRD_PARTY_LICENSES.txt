@@ -1323,12 +1323,16 @@ Public License instead of this License.
 --------------------------------------------------------------------------------
 GPL-3.0-or-later
 --------------------------------------------------------------------------------
-Used by: augra-log, mverb, and our DOS programs VIEW and UniMenu (with
-dostui), listed under BUNDLED DOS UTILITIES below
+Used by: augra-log, augra-disk's optical part, mverb, and our DOS programs
+VIEW and UniMenu (with dostui), listed under BUNDLED DOS UTILITIES below
 
   augra-log      Component-based logging library
                  Copyright (c) 2026 augra-project contributors
                  https://github.com/augra-project/augra-log
+
+  augra-disk     Cue sheet parser and CD track ranges (src/optical), vendored
+                 in vendor/augra-disk-optical/
+                 Copyright (c) 2026 augra-project contributors
 
   mverb          Reverb effect
                  See vendor/mverb/ for copyright details

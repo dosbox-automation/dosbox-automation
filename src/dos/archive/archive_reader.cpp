@@ -7,6 +7,7 @@
 #include "augra/log.h"
 
 #include "dos/archive/archive_identity.h"
+#include "dos/archive/cd_track.h"
 #include "dos/archive/descriptor.h"
 #include "dos/archive/entry_names.h"
 #include "dos/archive/exclusive_file.h"
@@ -80,6 +81,32 @@ int duplicate_at_start(const int fd)
 	return duplicate_at(fd, 0);
 }
 
+bool read_fully_at(const int fd, const int64_t offset, uint8_t* out, int64_t count)
+{
+#if defined(WIN32)
+	if (_lseeki64(fd, offset, SEEK_SET) != offset) {
+		return false;
+	}
+#else
+	if (lseek(fd, offset, SEEK_SET) != offset) {
+		return false;
+	}
+#endif
+	while (count > 0) {
+#if defined(WIN32)
+		const auto got = _read(fd, out, static_cast<unsigned int>(count));
+#else
+		const auto got = read(fd, out, static_cast<size_t>(count));
+#endif
+		if (got <= 0) {
+			return false;
+		}
+		out += got;
+		count -= got;
+	}
+	return true;
+}
+
 // libarchive over [offset, offset + length) of a descriptor (nested
 // design 2.1): reads stop at the window's end, a seek outside it fails,
 // and a file that ends inside the window is an error, not a short read.
@@ -87,6 +114,8 @@ struct WindowClient {
 	int fd                      = -1;
 	int64_t offset              = 0;
 	int64_t length              = 0;
+	int64_t sector_size         = 0; // a CD track view when not zero
+	int64_t data_offset         = 0;
 	int64_t pos                 = 0;
 	std::vector<uint8_t> buffer = std::vector<uint8_t>(ReadBlockBytes);
 };
@@ -114,6 +143,24 @@ la_ssize_t window_read(struct archive* a, void* data, const void** out)
 	                                    w.length - w.pos);
 	if (want <= 0) {
 		return 0;
+	}
+	if (w.sector_size > 0) {
+		int64_t done = 0;
+		while (done < want) {
+			const auto logical = w.pos + done;
+			const auto chunk   = std::min<int64_t>(
+			        CookedSectorBytes - logical % CookedSectorBytes, want - done);
+			if (!read_fully_at(w.fd,
+			                   CookedToFileOffset(w.offset, w.sector_size, w.data_offset, logical),
+			                   w.buffer.data() + done,
+			                   chunk)) {
+				archive_set_error(a, EIO, "the file ends inside the CD track");
+				return ARCHIVE_FATAL;
+			}
+			done += chunk;
+		}
+		w.pos += done;
+		return static_cast<la_ssize_t>(done);
 	}
 #if defined(WIN32)
 	if (_lseeki64(w.fd, w.offset + w.pos, SEEK_SET) < 0) {
@@ -372,6 +419,8 @@ HandleStatus open_handle(const int fd, const HeadKind kind, const bool cd_found,
 		handle.window->fd     = handle.fd;
 		handle.window->offset = window->offset;
 		handle.window->length = window->length;
+		handle.window->sector_size = window->sector_size;
+		handle.window->data_offset = window->data_offset;
 		archive_read_set_read_callback(handle.a, window_read);
 		archive_read_set_seek_callback(handle.a, window_seek);
 		archive_read_set_skip_callback(handle.a, window_skip);
@@ -953,7 +1002,9 @@ ArchiveReader::~ArchiveReader() = default;
 
 OpenResult ArchiveReader::Open(const std::filesystem::path& path, const Limits& limits)
 {
-	const auto fd = OpenReadOnlyShared(path);
+	const auto window = CdTrackWindow(path);
+	const auto fd     = window ? OpenRegularFileNoFollow(window->file)
+	                           : OpenReadOnlyShared(path);
 	if (fd < 0) {
 		auto result   = OpenResult{};
 		result.error  = Error::OpenFailed;
@@ -965,7 +1016,7 @@ OpenResult ArchiveReader::Open(const std::filesystem::path& path, const Limits& 
 		                result.detail.c_str());
 		return result;
 	}
-	auto result = Open(fd, path, limits);
+	auto result = window ? Open(fd, path, limits, window->window) : Open(fd, path, limits);
 	CloseDescriptor(fd);
 	return result;
 }
@@ -1004,9 +1055,15 @@ OpenResult ArchiveReader::Open(const int fd, const std::filesystem::path& name,
 	impl.archive_length = impl.indexed_stat.size;
 	if (window) {
 		constexpr int64_t EndRecordBytes = 22;
-		if (window->offset < 0 || window->length < EndRecordBytes ||
-		    window->offset > impl.indexed_stat.size ||
-		    window->length > impl.indexed_stat.size - window->offset) {
+		// A track view's length counts cooked bytes; its sectors span more.
+		const auto room    = impl.indexed_stat.size - window->offset;
+		const auto on_file = window->sector_size > 0
+		                           ? window->length / CookedSectorBytes <=
+		                                     room / window->sector_size
+		                           : window->length <= room;
+		if (!IsWindowLayout(window->sector_size, window->data_offset) ||
+		    window->offset < 0 || window->length < EndRecordBytes ||
+		    window->offset > impl.indexed_stat.size || !on_file) {
 			return fail(Error::OpenFailed,
 			            "archive window outside the file: offset " +
 			                    std::to_string(window->offset) +
@@ -1033,13 +1090,30 @@ OpenResult ArchiveReader::Open(const int fd, const std::filesystem::path& name,
 		return std::move(result);
 	};
 
-	const auto head = read_head(impl.file.fd, window ? window->offset : 0);
-	impl.kind       = SniffHead(head.view()).kind;
+	const bool track = window && window->sector_size > 0;
+	const auto head  = read_head(impl.file.fd, window ? window->offset : 0);
+	impl.kind        = track ? HeadKind::Unknown : SniffHead(head.view()).kind;
 	// An ISO's head is blank (ECMA-119 8.4); never through a window (N6).
 	if (!window && impl.kind == HeadKind::Unknown && ProbeIso9660(impl.file.fd)) {
 		impl.kind = HeadKind::Iso9660;
 	}
-	if (window && impl.kind != HeadKind::Zip) {
+	// A CD track view carries an ISO 9660 volume and nothing else.
+	if (track) {
+		constexpr std::array<uint8_t, 7> Pvd = {1, 'C', 'D', '0', '0', '1', 1};
+		auto at_16 = std::array<uint8_t, 7>{};
+		if (!read_fully_at(impl.file.fd,
+		                   CookedToFileOffset(window->offset,
+		                                      window->sector_size,
+		                                      window->data_offset,
+		                                      16 * CookedSectorBytes),
+		                   at_16.data(),
+		                   static_cast<int64_t>(at_16.size())) ||
+		    at_16 != Pvd) {
+			return fail(Error::NotAnArchive, "no ISO 9660 volume on the CD track");
+		}
+		impl.kind = HeadKind::Iso9660;
+	}
+	if (window && !track && impl.kind != HeadKind::Zip) {
 		if (impl.kind == HeadKind::Unknown) {
 			return fail(Error::NotAnArchive,
 			            "no zip signature at the start of the archive window");
@@ -1165,7 +1239,8 @@ OpenResult ArchiveReader::Open(const int fd, const std::filesystem::path& name,
 	// The zip central directory is read before the libarchive walk opens,
 	// so the two never move the shared offset under each other. For any
 	// other format the probe answers NotAZip and is ignored.
-	const auto cd       = window
+	const auto cd       = track ? ZipCentralDirectory::Result{{}, ZipCentralDirectory::Error::NotAZip}
+	                      : window
 	                            ? ZipCentralDirectory::Read(
                                         impl.file.fd,
                                         static_cast<uint64_t>(window->offset),

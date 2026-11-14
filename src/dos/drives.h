@@ -14,6 +14,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "config/setup.h"
@@ -409,6 +410,23 @@ public:
 	bool IsRemovable(void) override;
 	Bits UnMount(void) override;
 	bool readSector(uint8_t* buffer, uint32_t sector);
+	// A file's extent and size by its DOS path; nothing for a directory or a
+	// miss (ada-deu0).
+	std::optional<std::pair<uint32_t, uint32_t>> FileExtent(const char* name);
+	const char* ImagePath() const
+	{
+		return fileName;
+	}
+	// The member path MOUNT read the image from when ImagePath is its
+	// cache copy (`game.isz/game.iso`); empty for an image on the host.
+	const std::string& SourceChain() const
+	{
+		return source_chain;
+	}
+	void SetSourceChain(const std::string& chain)
+	{
+		source_chain = chain;
+	}
 	const char* GetLabel() override
 	{
 		return discLabel;
@@ -455,6 +473,7 @@ private:
 	isoDirEntry rootEntry;
 	uint8_t mediaid;
 	char fileName[CROSS_LEN];
+	std::string source_chain = {};
 	uint8_t subUnit;
 	char driveLetter;
 	char discLabel[32];

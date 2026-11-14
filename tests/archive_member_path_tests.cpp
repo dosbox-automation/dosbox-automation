@@ -4,6 +4,7 @@
 #include "dos/archive/member_path.h"
 
 #include "archive_fixtures.h"
+#include "cd_image_fixtures.h"
 #include "test_temp_dir.h"
 
 #include <gtest/gtest.h>
@@ -127,6 +128,42 @@ TEST_F(MemberPathTest, AnIsoHostSplitsOnlyWhenAMemberFollows)
 	// D12: an ISO's bytes under a zip name are no host at all.
 	EXPECT_FALSE(IsMemberHostFile(P("isobytes.zip")));
 	EXPECT_FALSE(SplitMemberPath(P("isobytes.zip/GAMES/X.ZIP")));
+}
+
+// ada-deu0: a cue sheet and a raw image under an .iso name are chain levels
+// like a plain ISO; a bare one stays MOUNT's CD image, a bin is no host.
+TEST_F(MemberPathTest, ACueSheetHostSplitsBeforeTheMember)
+{
+	namespace Cd  = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	Cd::WriteCueDisc(tmp / "games", "disc", iso, Cd::Layout::Mode1Raw, "MODE1/2352");
+	EXPECT_TRUE(IsMemberHostFile(P("disc.cue")));
+	EXPECT_FALSE(IsArchiveFile(P("disc.cue")));
+	EXPECT_FALSE(IsMemberHostFile(P("disc.bin")));
+	const auto split = SplitMemberPath(P("disc.cue/SHORT.ZIP"));
+	ASSERT_TRUE(split);
+	EXPECT_EQ(split->archive, fs::path(P("disc.cue")));
+	EXPECT_EQ(split->member, "SHORT.ZIP");
+}
+
+TEST_F(MemberPathTest, ARawImageUnderAnIsoNameIsAHost)
+{
+	namespace Cd  = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	Cd::WriteBytes(tmp / "games" / "raw.iso", Cd::Wrap(iso, Cd::Layout::Mode2Xa));
+	EXPECT_TRUE(IsMemberHostFile(P("raw.iso")));
+	EXPECT_FALSE(IsArchiveFile(P("raw.iso")));
+	const auto split = SplitMemberPath(P("raw.iso/ADVENT/Long Game Name.zip"));
+	ASSERT_TRUE(split);
+	EXPECT_EQ(split->member, "ADVENT/Long Game Name.zip");
+}
+
+TEST_F(MemberPathTest, ACueWithoutItsBinIsNoHost)
+{
+	std::ofstream(tmp / "games" / "lost.cue", std::ios::binary)
+	        << "FILE \"lost.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n";
+	EXPECT_FALSE(IsMemberHostFile(P("lost.cue")));
+	EXPECT_FALSE(SplitMemberPath(P("lost.cue/SHORT.ZIP")));
 }
 
 TEST_F(MemberPathTest, KeepsTheMemberSeparatorsAsTyped)

@@ -20,7 +20,7 @@
 namespace ArchiveHelper {
 
 constexpr uint32_t Magic    = 0x48414244u; // "DBAH" read as little-endian
-constexpr uint16_t Version  = 3;
+constexpr uint16_t Version  = 4;
 constexpr size_t HeaderSize = 12;
 
 // Requests carry a path and limits; the index reply for 65536 entries
@@ -103,6 +103,10 @@ struct OpenRequest {
 	// file; both zero for the whole file.
 	int64_t window_offset = 0;
 	int64_t window_length = 0;
+	// ada-deu0: a CD track view when not zero; window_length then counts the
+	// cooked 2048-byte sectors' bytes (ByteWindow).
+	int64_t window_sector_size = 0;
+	int64_t window_data_offset = 0;
 };
 
 struct IndexReply {

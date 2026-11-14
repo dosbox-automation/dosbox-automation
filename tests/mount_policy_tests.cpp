@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "archive_fixtures.h"
+#include "cd_image_fixtures.h"
 #include "misc/cross.h"
 #include "test_home.h"
 #include "test_temp_dir.h"
@@ -478,10 +479,42 @@ TEST_F(MountPolicyTest, IsoImagePasses)
 	EXPECT_TRUE(MountPolicy::ValidateDiskImageStructure(img));
 }
 
+// ada-deu0: the CD layer reads a raw track under an .iso name; so does the
+// policy, by the same volume descriptor probes.
+TEST_F(MountPolicyTest, RawIsoTracksPass)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	for (const auto layout :
+	     {Cd::Layout::Mode1Raw, Cd::Layout::Mode2Raw, Cd::Layout::Mode2Xa}) {
+		const auto path = tmp_dir / "raw.iso";
+		Cd::WriteBytes(path, Cd::Wrap(iso, layout));
+		EXPECT_TRUE(MountPolicy::ValidateDiskImageStructure(path))
+		        << "layout " << static_cast<int>(layout);
+	}
+}
+
+TEST_F(MountPolicyTest, RawSizedImageWithoutVolumeDescriptorRejects)
+{
+	namespace Cd    = CdImageFixtures;
+	const auto path = tmp_dir / "blank.iso";
+	Cd::WriteBytes(path, std::vector<uint8_t>(40 * Cd::Raw, 0));
+	EXPECT_FALSE(MountPolicy::ValidateDiskImageStructure(path));
+}
+
 TEST_F(MountPolicyTest, CueSheetPasses)
 {
 	const auto cue = CreateCueSheet("test.cue");
 	EXPECT_TRUE(MountPolicy::ValidateDiskImageStructure(cue));
+}
+
+// The CD layer takes a cue sheet by its name in any case; so does the policy.
+TEST_F(MountPolicyTest, ACueSheetPassesInAnyCase)
+{
+	EXPECT_TRUE(MountPolicy::ValidateDiskImageStructure(
+	        CreateCueSheet("Game.Cue")));
+	EXPECT_TRUE(MountPolicy::ValidateDiskImageStructure(
+	        CreateCueSheet("game.cUE")));
 }
 
 TEST_F(MountPolicyTest, FloppyImagePasses)

@@ -447,7 +447,9 @@ int main(int argc, char** argv)
 			auto window = std::optional<ArchiveMount::ByteWindow>{};
 			if (request.window_length > 0) {
 				window = ArchiveMount::ByteWindow{request.window_offset,
-				                                  request.window_length};
+				                                  request.window_length,
+				                                  request.window_sector_size,
+				                                  request.window_data_offset};
 			}
 			if (window && archive_fd < 0) {
 				if (!send_status(Error::OpenFailed,

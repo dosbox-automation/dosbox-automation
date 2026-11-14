@@ -358,6 +358,8 @@ std::vector<uint8_t> EncodeOpenRequest(const OpenRequest& v)
 	w.I64(static_cast<int64_t>(v.handle));
 	w.I64(v.window_offset);
 	w.I64(v.window_length);
+	w.I64(v.window_sector_size);
+	w.I64(v.window_data_offset);
 	return w.Take();
 }
 
@@ -369,10 +371,14 @@ bool DecodeOpenRequest(const std::span<const uint8_t> bytes, OpenRequest& v)
 	if (!(r.Str(v.path) && r.I64(v.limits.max_entries) &&
 	      r.I64(v.limits.max_total_bytes) &&
 	      r.I64(v.limits.max_member_bytes) && r.U8(follows) && r.I64(handle) &&
-	      r.I64(v.window_offset) && r.I64(v.window_length) && r.AtEnd())) {
+	      r.I64(v.window_offset) && r.I64(v.window_length) &&
+	      r.I64(v.window_sector_size) && r.I64(v.window_data_offset) && r.AtEnd())) {
 		return false;
 	}
-	if (follows > 1 || v.window_offset < 0 || v.window_length < 0) {
+	if (follows > 1 || v.window_offset < 0 || v.window_length < 0 ||
+	    !ArchiveMount::IsWindowLayout(v.window_sector_size, v.window_data_offset) ||
+	    (v.window_sector_size > 0 &&
+	     (v.window_length == 0 || v.window_length % 2048 != 0))) {
 		return false;
 	}
 	v.descriptor_follows = follows == 1;

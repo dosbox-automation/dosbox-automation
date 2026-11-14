@@ -73,3 +73,23 @@ reading the code, not by a vector.
 sha256:
 - SHRUNK.ZIP 5c11a0f06c05e24c133eb5998b805689cb20c6d4a9bd76b6e6d7bbd93b2833bf
 - IMPLODED.ZIP 2b20ad0598115abca3de64b7195f5f2549ae6c4a0c898423d565c201990a9171
+
+# ISO naming fixtures (iso-names/)
+
+A CD drive shows a disc's primary ISO 9660 names cut to 8.3, while
+libarchive reads Rock Ridge names if the disc has them, else Joliet,
+else the primary names. These discs carry small stored zips (and one
+tar.gz) under long names so MOUNT's mapping from a CD drive's DOS name
+to the name libarchive reads can be tested. `make_isos.py` builds all
+five with genisoimage from synthetic content dated 1994-01-01:
+
+| Disc | genisoimage options | What it tests |
+|---|---|---|
+| primary.iso | `-iso-level 1` | 8.3 primary names only |
+| joliet.iso | `-iso-level 2 -J` | Joliet names; one over 64 characters loses its extension |
+| rockridge.iso | `-iso-level 2 -R -J` | Rock Ridge wins over Joliet, the long name kept whole |
+| spaces.iso | `-iso-level 2 -relaxed-filenames -J` | a space at the 8.3 cut (`INDIANA .TGZ`) |
+| deep.iso | `-iso-level 2 -R` | Rock Ridge relocation: the ninth folder level in `rr_moved`, a CL record where it stood |
+
+The extents the unit tests name come from `isoinfo -l` on these files; a
+rebuild with other inputs moves them.

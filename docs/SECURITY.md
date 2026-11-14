@@ -153,6 +153,17 @@ webserver an attack surface by design. The short version:
   The management commands (`MOUNT -cache`, `--archive-cache`,
   `--sidecar list`) read an archive only through the same helper, and the
   cache's "in use" check creates no lock files.
+- The engine itself reads a cue sheet or a raw `.iso` on disk to find its
+  data track, and the disc of a CD drive when MOUNT names a file on it. It
+  refuses a cue with a NUL byte or a line over 512 bytes before the cue
+  parser sees it, and one with a time outside the CD clock
+  (99:59:74) before any sector arithmetic. It looks for the bin the way a
+  CD drive does: beside the cue and by the last part of the name, never
+  through a link and never under a name that starts with a dot or names a
+  device. It takes the track only with an ISO 9660 volume on it. One walk
+  of a disc's directories reads at most 64 MB and a million records, and a
+  name that is `.`, `..` or holds a path separator never becomes part of a
+  host path.
 - `MOUNT -run` starts a program from the drive that MOUNT names, and with
   exactly the trust of that MOUNT: whoever could type the MOUNT could type
   the program. `MOUNT X PATH -run NAME` starts NAME, an 8.3 path on X:

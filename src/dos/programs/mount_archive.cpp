@@ -597,8 +597,9 @@ bool MOUNT::MountArchive(MountParameters& params)
 		return false;
 	}
 	const auto resolved = verdict.verdict.resolved;
-	// Plan 4b: a single-image container mounts as its image, never as a drive.
-	if (ArchiveMount::IsSingleImageContainer(resolved)) {
+	// A single-image container mounts as its image, never as a
+	// drive; a path that goes on into its image makes it a level (ada-deu0).
+	if (ArchiveMount::IsSingleImageContainer(resolved) && members.empty()) {
 		ReportSidecarDenied(raw,
 		                    shown,
 		                    DenyReason::NotAnArchive,

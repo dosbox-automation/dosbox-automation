@@ -27,6 +27,7 @@
 #include <gtest/gtest.h>
 
 #include "archive_fixtures.h"
+#include "cd_image_fixtures.h"
 #include "test_temp_dir.h"
 
 #include <cstdlib>
@@ -280,6 +281,52 @@ TEST_F(ArchiveReaderTest, AJolietNamePast103CharactersLosesOnlyItsVersion)
 	const auto name = NameOfLength(108);
 	EXPECT_EQ(JolietListing(tmp_dir, name + ";1", limits),
 	          (std::vector<std::string>{name}));
+}
+
+// ada-deu0: a CD image's data track is read as the ISO on it, whatever
+// the layout of its sectors.
+static void ExpectTheJolietDisc(OpenResult& opened, const std::string& what)
+{
+	ASSERT_EQ(opened.error, Error::None) << what << ": " << opened.detail;
+	EXPECT_EQ(opened.reader->GetFormat(), Format::Iso9660) << what;
+	const Entry* found = nullptr;
+	for (const auto& e : opened.reader->Entries()) {
+		if (e.utf8_path == "ADVENT/Long Game Name.zip") {
+			found = &e;
+		}
+	}
+	ASSERT_NE(found, nullptr) << what;
+	auto bytes = std::vector<uint8_t>();
+	ASSERT_EQ(opened.reader->Materialize(found->ordinal, bytes, nullptr), Error::None)
+	        << what;
+	ASSERT_GE(bytes.size(), 2u) << what;
+	EXPECT_EQ(bytes[0], 'P') << what;
+	EXPECT_EQ(bytes[1], 'K') << what;
+}
+
+TEST_F(ArchiveReaderTest, ACueSheetsDataTrackIsReadAsTheIsoOnIt)
+{
+	namespace Cd  = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	for (const auto& [layout, mode] : {std::pair{Cd::Layout::Mode1Raw, "MODE1/2352"},
+	                                   std::pair{Cd::Layout::Mode2Raw, "MODE2/2352"},
+	                                   std::pair{Cd::Layout::Mode2Xa, "MODE2/2336"},
+	                                   std::pair{Cd::Layout::Mode1Cooked, "MODE1/2048"}}) {
+		const auto cue = Cd::WriteCueDisc(tmp_dir, "disc", iso, layout, mode);
+		auto opened    = ArchiveReader::Open(cue, limits);
+		ExpectTheJolietDisc(opened, mode);
+	}
+}
+
+TEST_F(ArchiveReaderTest, ARawImageUnderAnIsoNameIsReadThroughItsDataTrack)
+{
+	namespace Cd  = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	for (const auto layout :
+	     {Cd::Layout::Mode1Raw, Cd::Layout::Mode2Raw, Cd::Layout::Mode2Xa}) {
+		auto opened = ArchiveReader::Open(Raw("raw.iso", Cd::Wrap(iso, layout)), limits);
+		ExpectTheJolietDisc(opened, "raw.iso");
+	}
 }
 
 TEST_F(ArchiveReaderTest, AnIsoWithOnlyARootListsNothingAndIsStillAnIso)

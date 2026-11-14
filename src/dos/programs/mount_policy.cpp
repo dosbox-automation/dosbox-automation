@@ -43,6 +43,7 @@
 //
 
 #include "mount_policy.h"
+#include "dos/archive/cd_track.h"
 #include "dos/archive/descriptor.h"
 #include "dos/archive/member_path.h"
 
@@ -353,9 +354,18 @@ bool ValidateDiskImageStructure(const std::filesystem::path& host_path)
 		return false;
 	}
 
+	// From the native name: a narrow conversion throws on Windows outside
+	// the code page. The extension is kept in a local, as the loop reads it.
+	const auto extension = host_path.extension();
+	auto ext             = std::string();
+	for (const auto c : extension.native()) {
+		const auto code = static_cast<uint32_t>(c);
+		ext.push_back(code < 0x80 ? static_cast<char>(std::tolower(
+		                                    static_cast<int>(code)))
+		                          : '\x80');
+	}
 	// CUE sheets are text, check them separately
-	const auto ext = host_path.extension().string();
-	if (ext == ".cue" || ext == ".CUE") {
+	if (ext == ".cue") {
 		return CheckCueSheet(host_path);
 	}
 
@@ -379,7 +389,8 @@ bool ValidateDiskImageStructure(const std::filesystem::path& host_path)
 		return true;
 	}
 
-	return false;
+	// A raw MODE1 or MODE2 track under any name.
+	return ArchiveMount::ImageDataTrack(host_path).has_value();
 }
 
 // -- Policy entry points --
@@ -855,10 +866,17 @@ ArchiveVerdict ValidateArchivePath(
 		} else {
 			out.sniff = ArchiveMount::SniffFile(fd);
 			ArchiveMount::CloseDescriptor(fd);
+			// ada-deu0: a cue sheet, or a raw track under an .iso name.
+			const bool cd_image = out.sniff.kind == ArchiveMount::HeadKind::Unknown &&
+			                      ArchiveMount::CdImageTrack(out.verdict.resolved);
+			if (cd_image) {
+				out.sniff = {ArchiveMount::HeadKind::Iso9660,
+				             ArchiveMount::Access::PerMember};
+			}
 			if (out.sniff.kind == ArchiveMount::HeadKind::Unknown) {
 				out.verdict.allowed = false;
 				out.verdict.reason  = DenyReason::NotAnArchive;
-			} else if (out.sniff.kind == ArchiveMount::HeadKind::Iso9660 &&
+			} else if (!cd_image && out.sniff.kind == ArchiveMount::HeadKind::Iso9660 &&
 			           !ArchiveMount::IsIsoName(ArchiveMount::PathToUtf8(
 			                   raw_path.filename()))) {
 				// D12: the name and the bytes agree, for an ISO
