@@ -25,10 +25,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 #include "config/config.h"
 #include "dos/cdrom.h"
+#include "dos/dos_mscdex.h"
 #include "dos/drives.h"
 #include "dos/floppy_image.h"
 #include "gui/mapper.h"
@@ -1758,6 +1761,11 @@ void MOUNT::ProcessPaths(const std::string first_path, MountParameters& params,
 			params.paths.push_back(loop_final_path);
 		}
 
+		// AddWildcardPaths adds files the loop's own detection never sees.
+		if (params.type == MountType::Directory && !params.paths.empty()) {
+			detect_image_type(params.paths.front(), params.paths.front(), params);
+		}
+
 		// Ensure consistency between type and fstype if user didn't
 		// override -fs
 		if (params.type == MountType::FloppyImage &&
@@ -2186,6 +2194,109 @@ void MOUNT::RunLine(std::unique_ptr<CommandLine> line, const PathText path_text)
 	ProcessArguments(line.release(), path_text);
 }
 
+namespace {
+
+// Disks skip D:, so it stays free for a CD.
+std::optional<char> FreeLetterFor(const MountType type)
+{
+	constexpr std::string_view FloppyLetters = "AB";
+	constexpr std::string_view CdLetters     = "DEFGHIJKLMNOPQRSTUVWXYZ";
+	constexpr std::string_view DiskLetters   = "CEFGHIJKLMNOPQRSTUVWXYZ";
+
+	const auto is_free = [](const char letter) {
+		return !Drives.at(drive_index(letter));
+	};
+
+	if (type == MountType::CdRomImage) {
+		// MSCDEX takes a CD drive only beside the ones it has (CMscdex::AddDrive).
+		std::optional<char> first_cd = {};
+		std::optional<char> last_cd  = {};
+		for (char letter = 'A'; letter <= 'Z'; ++letter) {
+			if (MSCDEX_HasDrive(letter)) {
+				first_cd = first_cd.value_or(letter);
+				last_cd  = letter;
+			}
+		}
+		if (first_cd && last_cd) {
+			for (const auto beside : {static_cast<char>(*last_cd + 1),
+			                          static_cast<char>(*first_cd - 1)}) {
+				if (CdLetters.find(beside) != std::string_view::npos &&
+				    is_free(beside)) {
+					return beside;
+				}
+			}
+			return {};
+		}
+	}
+
+	const auto letters = (type == MountType::FloppyImage) ? FloppyLetters
+	                   : (type == MountType::CdRomImage)  ? CdLetters
+	                                                      : DiskLetters;
+	for (const auto letter : letters) {
+		if (is_free(letter)) {
+			return letter;
+		}
+	}
+	return {};
+}
+
+// The Ready drive that shows the archive or folder at path; while path is a
+// running package, also one that shows a part of it.
+std::optional<char> DriveShowing(const std::string& path, const MountType type)
+{
+	std::error_code ec = {};
+	const auto wanted  = std_fs::weakly_canonical(std_fs::path(path), ec);
+	if (ec || wanted.empty()) {
+		return {};
+	}
+	const auto parts_count = PackageRuntime::IsActive(wanted);
+	const auto shows       = [&](std_fs::path shown) {
+                shown = shown.lexically_normal();
+                if (!shown.has_filename() && shown.has_parent_path()) {
+                        shown = shown.parent_path();
+                }
+                if (shown == wanted) {
+                        return true;
+                }
+                const auto inside = shown.lexically_relative(wanted);
+                return parts_count && !inside.empty() && inside != "." &&
+                     *inside.begin() != "..";
+	};
+	for (char letter = 'A'; letter <= 'Z'; ++letter) {
+		const auto& drive = Drives.at(drive_index(letter));
+		if (!drive) {
+			continue;
+		}
+		if (type == MountType::Archive) {
+			const auto archive = ArchiveDriveOf(drive);
+			if (!archive || archive->State() != ArchiveMountState::Ready) {
+				continue;
+			}
+			const auto source = ArchiveMount::PathFromUtf8(
+			        archive->SourcePath());
+			const auto entered_from = ArchiveMount::PathFromUtf8(
+			        archive->EnteredFrom());
+			if ((source && shows(*source)) ||
+			    (!archive->EnteredFrom().empty() && entered_from &&
+			     shows(*entered_from))) {
+				return letter;
+			}
+		} else if (const auto local = std::dynamic_pointer_cast<localDrive>(
+		                   drive)) {
+			// MOUNT keeps the folder as typed; Windows may differ
+			// in case.
+			const auto base = std_fs::weakly_canonical(local->GetBasedir(),
+			                                           ec);
+			if (!ec && shows(base)) {
+				return letter;
+			}
+		}
+	}
+	return {};
+}
+
+} // namespace
+
 std::optional<MountParameters> MOUNT::ProcessArguments(CommandLine* cmd,
                                                        const PathText path_text)
 {
@@ -2225,6 +2336,25 @@ std::optional<MountParameters> MOUNT::ProcessArguments(CommandLine* cmd,
 		return {};
 	}
 
+	// A placeholder holds the letter's place until the paths say what is
+	// mounted. An overlay is defined by its drive, -fs none needs a number.
+	std::string first_word = {};
+	const auto pick_letter = cmd->FindCommand(1, first_word) &&
+	                         !PackageAutoexec::IsDriveWord(first_word);
+	if (pick_letter) {
+		if (params.type == MountType::Overlay) {
+			ShowUsage();
+			return {};
+		}
+		if (explicit_fs && params.fstype == MountFileSystemType::None) {
+			NOTIFY_DisplayWarning(Notification::Source::Console,
+			                      "MOUNT",
+			                      "PROGRAM_IMGMOUNT_SPECIFY2");
+			return {};
+		}
+		cmd->PrependCommand("?");
+	}
+
 	// Get the first path argument
 	std::string first_path = {};
 	if (!cmd->FindCommand(2, first_path) || first_path.empty()) {
@@ -2244,6 +2374,42 @@ std::optional<MountParameters> MOUNT::ProcessArguments(CommandLine* cmd,
 	// and determine whether we're dealing with image or directory/overlay
 	// mounts.
 	ProcessPaths(first_path, params, path_relative_to_last_config);
+
+	if (pick_letter) {
+		// Nothing to mount: MountPaths says why, and no letter is taken.
+		if (params.paths.empty()) {
+			MountPaths(params);
+			return {};
+		}
+		// A named program starts on the drive that already shows the
+		// archive or folder; a second path, typed switches or geometry
+		// ask for a new mount.
+		const auto named_run      = params.run && !params.run->empty();
+		const auto one_plain_path = params.paths.size() == 1 &&
+		                            params.typed_switches.empty() &&
+		                            params.freesize_arg.empty() &&
+		                            params.size_arg.empty() &&
+		                            params.chs_arg.empty();
+		if (named_run && one_plain_path &&
+		    (params.type == MountType::Archive ||
+		     params.type == MountType::Directory)) {
+			if (const auto held = DriveShowing(params.paths.front(),
+			                                   params.type)) {
+				params.drive = *held;
+				QueueRun(params);
+				return params;
+			}
+		}
+		const auto letter = FreeLetterFor(params.type);
+		if (!letter) {
+			NOTIFY_DisplayWarning(Notification::Source::Console,
+			                      "MOUNT",
+			                      "PROGRAM_MOUNT_NO_FREE_LETTER",
+			                      params.shown_path.c_str());
+			return {};
+		}
+		cmd->ReplaceCommand(1, std::string(1, *letter));
+	}
 
 	// Check drive geometry and types, abort if not valid
 	if (!ParseGeometry(params)) {
@@ -2398,10 +2564,30 @@ bool MOUNT::QueuePackage(const MountParameters& params)
 			lines.push_back(to_dos(std::string("MOUNT ") + letter +
 			                       " -run " + name + exit_switch));
 		} else {
-			lines.push_back(to_dos(std::string("MOUNT ") + params.drive + " \"" +
-			                       DoubledPercent(ArchiveMount::PathToUtf8(archive)) +
-			                       "\"" + switches.value_or("") + " -run " +
-			                       name + exit_switch));
+			const auto mount_archive =
+			        std::string("\"") +
+			        DoubledPercent(ArchiveMount::PathToUtf8(archive)) +
+			        "\"" + switches.value_or("");
+			const auto letter = std::string(1, params.drive);
+			if (result.letterless_mounts_package &&
+			    switches.value_or("").empty()) {
+				// MOUNT finds the drive the letterless line
+				// gave the archive.
+				lines.push_back(to_dos("MOUNT " + mount_archive +
+				                       " -run " + name + exit_switch));
+			} else if (result.mounts_letterless) {
+				// Back on its letter first, so no letterless
+				// line takes it.
+				lines.insert(lines.begin(),
+				             to_dos("MOUNT " + letter + " " +
+				                    mount_archive));
+				lines.push_back(to_dos("MOUNT " + letter + " -run " +
+				                       name + exit_switch));
+			} else {
+				lines.push_back(to_dos("MOUNT " + letter + " " +
+				                       mount_archive + " -run " +
+				                       name + exit_switch));
+			}
 		}
 	} else {
 		auto resolved = true;
@@ -2445,8 +2631,7 @@ bool MOUNT::QueuePackage(const MountParameters& params)
 	return true;
 }
 
-// Decision 4 (Stefan 2026-10-05): a name that does not resolve leaves the
-// mount standing and runs nothing.
+// A name that does not resolve leaves the mount standing and runs nothing.
 void MOUNT::QueueRun(const MountParameters& params)
 {
 	// The EXIT of -exit follows the chosen program, so a cancelled menu
@@ -2537,13 +2722,15 @@ const char* const MOUNT::HelpLongText =
         "Mount a directory or an image file to a drive letter.\n"
         "\n"
         "Usage:\n"
-        "  [color=light-green]mount[reset] [color=white]DRIVE[reset] [color=light-cyan]PATH[reset] [PARAMETERS]\n"
-        "  [color=light-green]mount[reset] [color=white]DRIVE[reset] [color=light-cyan]IMAGEFILE[reset] [IMAGEFILE2...] [PARAMETERS]\n"
-        "  [color=light-green]mount[reset] [color=white]DRIVE[reset] [color=light-cyan]IMAGE-SET[reset] [PARAMETERS]\n"
+        "  [color=light-green]mount[reset] [[color=white]DRIVE[reset]] [color=light-cyan]PATH[reset] [PARAMETERS]\n"
+        "  [color=light-green]mount[reset] [[color=white]DRIVE[reset]] [color=light-cyan]IMAGEFILE[reset] [IMAGEFILE2...] [PARAMETERS]\n"
+        "  [color=light-green]mount[reset] [[color=white]DRIVE[reset]] [color=light-cyan]IMAGE-SET[reset] [PARAMETERS]\n"
         "  [color=light-green]mount[reset] -u [color=white]DRIVE[reset]  (unmounts [color=white]DRIVE[reset])\n"
         "\n"
         "Common parameters:\n"
-        "  [color=white]DRIVE[reset]           drive letter (A-Z) to mount to\n"
+        "  [color=white]DRIVE[reset]           drive letter (A-Z) to mount to; without it, floppy images\n"
+        "                  take A: or B:, CD images D: and up (beside other CD\n"
+        "                  drives), everything else C: or E: and up\n"
         "  [color=light-cyan]PATH[reset]            directory on the host OS (absolute or relative path)\n"
         "  [color=light-cyan]IMAGEFILE[reset]       image file on the host OS (absolute or relative path) or on a\n"
         "                  mounted DOS drive (e.g. C:\\GAME.ISO)\n"
@@ -2664,6 +2851,13 @@ const std::vector<std::pair<std::string, std::string>>& MOUNT::RefusalTexts()
 	         "  %s\n"
 	         "Check archive_sidecar_path in [dos] and the sidecar's .source-archive.toml.\n"},
 	        {"PROGRAM_MOUNT_ARCHIVE_ROOT", "%s\nhas no directory %s to use as the root.\n"},
+	        {"PROGRAM_MOUNT_NO_FREE_LETTER",
+	         "%s\n"
+	         "cannot be mounted without a drive letter: no letter of its kind is free.\n"
+	         "Floppy images take A: or B:, CD images D: and up beside the other CD\n"
+	         "drives, the rest C: or E: and up.\n"
+	         "Name a free letter in front of the path, for a CD image one next to the\n"
+	         "other CD drives, or unmount a drive first.\n"},
 	        {"PROGRAM_MOUNT_SIDECAR_BUSY",
 	         "%s\n"
 	         "cannot be mounted: its sidecar is in use by another mount.\n"

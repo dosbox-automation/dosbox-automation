@@ -95,7 +95,7 @@ std::string_view Unquoted(std::string_view s)
 // Switches of MOUNT that take the next word as their value.
 bool TakesValue(const std::string_view lower_switch)
 {
-	constexpr std::array<std::string_view, 10> WithValue = {"-t",
+	constexpr std::array<std::string_view, 12> WithValue = {"-t",
 	                                                        "-fs",
 	                                                        "-freesize",
 	                                                        "-size",
@@ -104,7 +104,9 @@ bool TakesValue(const std::string_view lower_switch)
 	                                                        "-chs",
 	                                                        "-root",
 	                                                        "-run",
-	                                                        "-sidecar"};
+	                                                        "-sidecar",
+	                                                        "-cache",
+	                                                        "-reconnect"};
 	return std::find(WithValue.begin(), WithValue.end(), lower_switch) !=
 	       WithValue.end();
 }
@@ -268,6 +270,10 @@ struct MountWords {
 	std::optional<size_t> letter   = {};
 	std::vector<size_t> paths      = {};
 	bool unmount                   = false;
+	// -cache or -reconnect: MOUNT manages, mounts nothing.
+	bool manages = false;
+	// -fs none turns a letter into a drive number.
+	bool raw_disk = false;
 };
 
 MountWords ParseMount(const std::string_view line)
@@ -278,6 +284,11 @@ MountWords ParseMount(const std::string_view line)
 		const auto lower = Lower(out.words[i]);
 		if (!lower.empty() && lower.front() == '-') {
 			out.unmount = out.unmount || lower == "-u";
+			out.manages = out.manages || lower == "-cache" ||
+			              lower == "-reconnect";
+			out.raw_disk = out.raw_disk ||
+			               (lower == "-fs" && i + 1 < out.words.size() &&
+			                Lower(Unquoted(out.words[i + 1])) == "none");
 			// As MOUNT's own option parsing: a value never starts
 			// with '-'.
 			if (TakesValue(lower) && i + 1 < out.words.size() &&
@@ -285,7 +296,8 @@ MountWords ParseMount(const std::string_view line)
 			    out.words[i + 1].front() != '-') {
 				++i;
 			}
-		} else if (!out.letter) {
+		} else if (!out.letter && out.paths.empty() &&
+		           IsDriveWord(Unquoted(out.words[i]))) {
 			out.letter = i;
 		} else {
 			out.paths.push_back(i);
@@ -446,21 +458,68 @@ bool IsMountLine(const std::string_view line)
 	return IsMount(CommandOf(line));
 }
 
-std::optional<char> MountLetter(const std::string_view line)
+bool IsDriveWord(const std::string_view word)
+{
+	const auto letter_or_digit = !word.empty() &&
+	                             std::isalnum(
+	                                     static_cast<unsigned char>(word[0]));
+	return letter_or_digit &&
+	       (word.size() == 1 || (word.size() == 2 && word[1] == ':'));
+}
+
+namespace {
+
+// The parsed words of a MOUNT or IMGMOUNT line that makes a DOS drive.
+std::optional<MountWords> DriveLine(const std::string_view line)
 {
 	if (!IsMount(CommandOf(line))) {
 		return {};
 	}
-	const auto parsed = ParseMount(line);
-	if (parsed.unmount || !parsed.letter) {
+	auto parsed = ParseMount(
+	        line.substr(0, std::min(RedirectionAt(line), line.size())));
+	if (parsed.unmount || parsed.manages || parsed.raw_disk) {
 		return {};
 	}
-	const auto& word = parsed.words[*parsed.letter];
-	if (word.empty() || word.size() > 2 || (word.size() == 2 && word[1] != ':') ||
-	    !std::isalpha(static_cast<unsigned char>(word[0]))) {
+	if (parsed.letter) {
+		// A drive number attaches a BIOS disk and makes no DOS drive.
+		const auto word = Unquoted(parsed.words[*parsed.letter]);
+		if (!std::isalpha(static_cast<unsigned char>(word.front()))) {
+			return {};
+		}
+	} else if (parsed.paths.empty()) {
 		return {};
 	}
+	return parsed;
+}
+
+} // namespace
+
+std::optional<char> MountLetter(const std::string_view line)
+{
+	const auto parsed = DriveLine(line);
+	if (!parsed || !parsed->letter) {
+		return {};
+	}
+	const auto word = Unquoted(parsed->words[*parsed->letter]);
 	return static_cast<char>(std::toupper(static_cast<unsigned char>(word[0])));
+}
+
+bool MountsADrive(const std::string_view line)
+{
+	return DriveLine(line).has_value();
+}
+
+bool MountsWithoutLetter(const std::string_view line, const std::string_view path)
+{
+	const auto parsed = DriveLine(line);
+	if (!parsed || parsed->letter || path.empty()) {
+		return false;
+	}
+	// The rewrite writes the path as Quoted does.
+	const auto quoted = Quoted(path);
+	return std::any_of(parsed->paths.begin(), parsed->paths.end(), [&](const size_t i) {
+		return Unquoted(parsed->words[i]) == Unquoted(quoted);
+	});
 }
 
 std::optional<std::string> RewriteLine(const std::string& line,

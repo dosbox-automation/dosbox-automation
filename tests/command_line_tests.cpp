@@ -80,4 +80,43 @@ TEST(CommandLine, find_remove_option_matches_case_insensitively)
 	EXPECT_EQ(*value, "GAME");
 }
 
+TEST(CommandLine, prepend_command_puts_a_word_first_and_keeps_the_file_name)
+{
+	CommandLine cmd("Z:\\MOUNT.COM", "game.zip -ro");
+	cmd.PrependCommand("C");
+
+	std::string word = {};
+	ASSERT_TRUE(cmd.FindCommand(1, word));
+	EXPECT_EQ(word, "C");
+	ASSERT_TRUE(cmd.FindCommand(2, word));
+	EXPECT_EQ(word, "game.zip");
+	EXPECT_EQ(cmd.GetCount(), 3u);
+	EXPECT_STREQ(cmd.GetFileName(), "Z:\\MOUNT.COM");
+}
+
+TEST(CommandLine, replace_command_changes_only_that_word)
+{
+	CommandLine cmd("MOUNT", "? game.zip -ro");
+	EXPECT_TRUE(cmd.ReplaceCommand(1, "E"));
+
+	std::string word = {};
+	ASSERT_TRUE(cmd.FindCommand(1, word));
+	EXPECT_EQ(word, "E");
+	ASSERT_TRUE(cmd.FindCommand(2, word));
+	EXPECT_EQ(word, "game.zip");
+	EXPECT_EQ(cmd.GetCount(), 3u);
+}
+
+TEST(CommandLine, replace_command_refuses_a_position_that_is_not_there)
+{
+	CommandLine cmd("MOUNT", "game.zip");
+	EXPECT_FALSE(cmd.ReplaceCommand(0, "E"));
+	EXPECT_FALSE(cmd.ReplaceCommand(2, "E"));
+
+	std::string word = {};
+	ASSERT_TRUE(cmd.FindCommand(1, word));
+	EXPECT_EQ(word, "game.zip");
+	EXPECT_EQ(cmd.GetCount(), 1u);
+}
+
 } // namespace

@@ -112,10 +112,15 @@ Result Apply(Config& conf, const PackageStart::Package& package, const bool moun
 		        [&](const std::string& line) -> std::optional<std::string> {
 			if (auto kept = PackageStart::PackageLine(
 			            package, one, line, mounts_only)) {
-				if (const auto letter = PackageAutoexec::MountLetter(
-				            line)) {
+				if (PackageAutoexec::MountsADrive(line)) {
+					const auto letter = PackageAutoexec::MountLetter(
+					        line);
 					result.mounts_drive = true;
-					result.mounts_c |= (*letter == 'C');
+					result.mounts_c |= (letter == 'C');
+					result.mounts_letterless |= !letter.has_value();
+					result.letterless_mounts_package |=
+					        PackageAutoexec::MountsWithoutLetter(
+					                *kept, package.path);
 				}
 				result.lines.push_back(std::move(*kept));
 			}

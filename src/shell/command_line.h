@@ -76,6 +76,10 @@ public:
 	void Shift(unsigned int amount = 1);
 	int GetNumArguments();
 
+	// Unlike Shift, these leave the file name as it is.
+	void PrependCommand(const std::string& value);
+	bool ReplaceCommand(unsigned int which, const std::string& value);
+
 	bool FindRemoveBoolArgument(const std::string& name, char short_letter = 0);
 
 	std::string FindRemoveStringArgument(const std::string& name);

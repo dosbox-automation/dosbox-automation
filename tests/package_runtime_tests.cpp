@@ -191,6 +191,19 @@ TEST_F(PackageRuntimeTest, ItSaysWhetherThePackageMountsADriveAndC)
 	EXPECT_FALSE(r.mounts_c);
 }
 
+// Which letter a MOUNT line without one takes is known only when
+// it runs.
+TEST_F(PackageRuntimeTest, ALetterlessMountLineIsADriveOfThePackagesOwn)
+{
+	auto r = PackageRuntime::Apply(*control,
+	                               Package("[autoexec]\nimgmount CD.ISO -t iso\n"),
+	                               false);
+	EXPECT_TRUE(r.mounts_drive);
+	EXPECT_FALSE(r.mounts_c);
+	r = PackageRuntime::Apply(*control, Package("[autoexec]\nmount\nGAME\n"), false);
+	EXPECT_FALSE(r.mounts_drive);
+}
+
 TEST_F(PackageRuntimeTest, AnArchiveIsActiveUntilReleased)
 {
 	const auto zip = tmp / "game.zip";

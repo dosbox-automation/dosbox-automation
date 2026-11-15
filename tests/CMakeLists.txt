@@ -79,6 +79,7 @@ add_executable(dosbox_tests
     bitops_tests.cpp
     cache_dir_tests.cpp
     cd_companion_tests.cpp
+    cdrom_image_tests.cpp
     child_process_tests.cpp
     cmd_move_tests.cpp
     dos_names_tests.cpp

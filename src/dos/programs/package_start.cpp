@@ -520,11 +520,12 @@ void LoadPackage(Config& conf, const Package& package, const bool mounts_only)
 		}
 		auto autoexec_line =
 		        [&](const std::string& line) -> std::optional<std::string> {
-			const auto letter = PackageAutoexec::MountLetter(line);
 			auto kept = PackageLine(package, one, line, mounts_only);
-			if (kept && letter) {
+			if (kept && PackageAutoexec::MountsADrive(line)) {
+				const auto letter = PackageAutoexec::MountLetter(line);
 				conf.package_mounts_drive = true;
-				conf.package_mounts_c |= (*letter == 'C');
+				conf.package_mounts_c |= (letter == 'C');
+				conf.package_mounts_letterless |= !letter.has_value();
 			}
 			if (kept && !Trimmed(*kept).empty()) {
 				last_line = *kept;

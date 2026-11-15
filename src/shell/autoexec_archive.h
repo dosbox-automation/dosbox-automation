@@ -32,6 +32,12 @@ std::string RunOnMountedLine(std::string_view run);
 // the prompt; nothing when the path cannot be quoted.
 std::optional<std::vector<std::string>> MountLines(const std::string& path);
 
+// The archive or folder with -run NAME and no letter, after a
+// package's MOUNT lines without one; nothing when the path cannot be quoted
+// or NAME is no program name.
+std::optional<std::string> RunAfterLetterlessLines(const std::string& path,
+                                                   std::string_view run);
+
 // UniMenu on the current drive, after a package that stops at the prompt.
 std::string MenuLine();
 

@@ -108,6 +108,50 @@ def test_a_package_mounted_later_brings_its_own_drives(tmp_path):
     assert sidecar_files(tmp_path) == ["DONE.TXT"]
 
 
+def letterless_package(tmp_path: Path) -> Path:
+    return write_zip(tmp_path / "letterless.zip", {
+        "dosbox.conf": b"[autoexec]\r\nmount .\r\n",
+        "GAME.BAT": DONE_BAT,
+        "OTHER.BAT": OTHER_BAT,
+    })
+
+
+def test_a_letterless_package_line_starts_a_named_program(tmp_path):
+    zip_path = letterless_package(tmp_path)
+    assert run_to_exit(tmp_path, ["--run", "GAME.BAT", str(zip_path)]) == 0
+    assert sidecar_files(tmp_path) == ["DONE.TXT"]
+
+
+# The line mounts a folder inside the archive, the only place GAME.BAT is; a
+# start that swapped the archive root in on C: would not find it.
+def test_a_letterless_package_folder_keeps_its_drive_for_a_named_program(tmp_path):
+    zip_path = write_zip(tmp_path / "folder.zip", {
+        "dosbox.conf": b"[autoexec]\r\nmount game\r\n",
+        "game/GAME.BAT": DONE_BAT,
+        "game/OTHER.BAT": OTHER_BAT,
+        "README.TXT": b"root\r\n",
+    })
+    assert run_to_exit(tmp_path, ["--run", "GAME.BAT", str(zip_path)]) == 0
+    assert sidecar_files(tmp_path) == ["DONE.TXT"]
+
+
+def test_a_letterless_line_in_a_game_folder_keeps_its_drive_for_a_named_program(tmp_path):
+    folder = tmp_path / "pkg"
+    (folder / "game").mkdir(parents=True)
+    (folder / "dosbox.conf").write_bytes(b"[autoexec]\r\nmount game\r\n")
+    (folder / "game" / "GAME.BAT").write_bytes(DONE_BAT)
+    (folder / "README.TXT").write_bytes(b"root\r\n")
+    assert run_to_exit(tmp_path, ["--run", "GAME.BAT", str(folder)]) == 0
+    assert (folder / "game" / "DONE.TXT").exists()
+
+
+def test_a_letterless_package_line_runs_a_named_program_from_the_prompt(tmp_path):
+    zip_path = letterless_package(tmp_path)
+    conf = launcher(tmp_path, f'mount d "{zip_path}" -run GAME.BAT -exit\n')
+    assert run_to_exit(tmp_path, ["-conf", str(conf)]) == 0
+    assert sidecar_files(tmp_path) == ["DONE.TXT"]
+
+
 # The batch a MOUNT queues runs as an autoexec runs: labels and GOTO.
 def test_a_package_mounted_later_runs_its_labels(tmp_path):
     zip_path = write_zip(tmp_path / "loop.zip", {

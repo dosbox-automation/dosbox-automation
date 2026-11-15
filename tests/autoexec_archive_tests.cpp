@@ -101,6 +101,18 @@ TEST_F(AutoexecArchiveTest, NamesWithoutTheMatchingBytesAreNothing)
 	EXPECT_EQ(Classify(tmp / "missing.zip"), std::nullopt);
 }
 
+TEST_F(AutoexecArchiveTest, AfterLetterlessPackageLinesTheRunNamesNoLetter)
+{
+	EXPECT_EQ(AutoexecArchive::RunAfterLetterlessLines("/games/doom.zip", "GAME.EXE"),
+	          "@Z:\\MOUNT.COM \"/games/doom.zip\" -run GAME.EXE -exit");
+	EXPECT_EQ(AutoexecArchive::RunAfterLetterlessLines("/games/100%.zip", "A.EXE"),
+	          "@Z:\\MOUNT.COM \"/games/100%%.zip\" -run A.EXE -exit");
+	EXPECT_EQ(AutoexecArchive::RunAfterLetterlessLines("/games/a\"b.zip", "GAME.EXE"),
+	          std::nullopt);
+	EXPECT_EQ(AutoexecArchive::RunAfterLetterlessLines("/games/doom.zip", ""),
+	          std::nullopt);
+}
+
 TEST_F(AutoexecArchiveTest, ArchiveLinesMountCAndLeaveTheProgramToMount)
 {
 	EXPECT_THAT(ArchiveLines("/games/doom.zip", ""),

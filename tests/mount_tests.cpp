@@ -233,18 +233,6 @@ TEST_F(MountTest, RejectsMissingPath)
 	EXPECT_FALSE(result.has_value());
 }
 
-TEST_F(MountTest, RejectsDriveTokenTooLong)
-{
-	const auto result = Mount("WWW " + P("plain_dir"));
-	EXPECT_FALSE(result.has_value());
-}
-
-TEST_F(MountTest, RejectsSecondCharNotColon)
-{
-	const auto result = Mount("WQ " + P("plain_dir"));
-	EXPECT_FALSE(result.has_value());
-}
-
 TEST_F(MountTest, RejectsOutOfRangeDriveNumber)
 {
 	// Only digits '0'-'3' are valid drive numbers.
@@ -1657,6 +1645,188 @@ TEST_F(MountTest, EveryDirectoryOptionTogetherLeavesOnlyThePath)
 	EXPECT_EQ(result->label, "GAME");
 	EXPECT_TRUE(result->roflag);
 	EXPECT_EQ(result->sizes[3], 10 * 1024 * 1024 / (512 * 32));
+}
+
+// ---------------------------------------------------------------------
+// MOUNT without a drive letter
+// ---------------------------------------------------------------------
+
+bool Mounted(const char letter)
+{
+	return Drives.at(drive_index(letter)) != nullptr;
+}
+
+std::vector<char> MountedLetters()
+{
+	std::vector<char> letters = {};
+	for (char c = 'A'; c <= 'Z'; ++c) {
+		if (Mounted(c)) {
+			letters.push_back(c);
+		}
+	}
+	return letters;
+}
+
+TEST_F(MountTest, AFolderWithoutALetterTakesC)
+{
+	ASSERT_FALSE(Mounted('C'));
+	const auto result = Mount(P("plain_dir"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'C');
+	EXPECT_TRUE(Mounted('C'));
+}
+
+TEST_F(MountTest, AFolderWithoutALetterPassesOverDWhenCIsTaken)
+{
+	ASSERT_TRUE(Mount("C " + P("overlay_base")).has_value());
+	ASSERT_FALSE(Mounted('D'));
+	ASSERT_FALSE(Mounted('E'));
+	const auto result = Mount(P("plain_dir"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'E');
+	EXPECT_TRUE(Mounted('E'));
+	EXPECT_FALSE(Mounted('D'));
+}
+
+TEST_F(MountTest, AFolderWithoutALetterIsRefusedWhenNoLetterIsFree)
+{
+	ASSERT_TRUE(Mount("C " + P("overlay_base")).has_value());
+	for (char c = 'E'; c <= 'Z'; ++c) {
+		if (!Mounted(c)) {
+			ASSERT_TRUE(Mount(std::string(1, c) + " " + P("overlay_base")).has_value())
+			        << c;
+		}
+	}
+	const auto before = MountedLetters();
+	EXPECT_FALSE(Mount(P("plain_dir")).has_value());
+	EXPECT_EQ(MountedLetters(), before);
+	EXPECT_FALSE(Mounted('D'));
+}
+
+TEST_F(MountTest, AFloppyImageWithoutALetterTakesA)
+{
+	write_dos1_floppy(test_file_path / "floppy1.img");
+	ASSERT_FALSE(Mounted('A'));
+	const auto result = Mount(P("floppy1.img"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->type, MountType::FloppyImage);
+	EXPECT_EQ(result->drive, 'A');
+	EXPECT_TRUE(Mounted('A'));
+}
+
+TEST_F(MountTest, ASecondFloppyImageWithoutALetterTakesB)
+{
+	write_dos1_floppy(test_file_path / "floppy1.img");
+	write_dos1_floppy(test_file_path / "floppy2.img");
+	ASSERT_TRUE(Mount(P("floppy1.img")).has_value());
+	ASSERT_TRUE(Mounted('A'));
+	const auto result = Mount(P("floppy2.img"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'B');
+	EXPECT_TRUE(Mounted('B'));
+}
+
+TEST_F(MountTest, AFloppySetByWildcardWithoutALetterTakesA)
+{
+	write_dos1_floppy(test_file_path / "set1.img");
+	write_dos1_floppy(test_file_path / "set2.img");
+	const auto result = Mount(P("set?.img"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->type, MountType::FloppyImage);
+	EXPECT_EQ(result->paths.size(), 2u);
+	EXPECT_EQ(result->drive, 'A');
+	EXPECT_TRUE(Mounted('A'));
+	EXPECT_FALSE(Mounted('C'));
+}
+
+TEST_F(MountTest, AFloppyImageWithoutALetterIsRefusedWhenAAndBAreTaken)
+{
+	write_dos1_floppy(test_file_path / "floppy1.img");
+	write_dos1_floppy(test_file_path / "floppy2.img");
+	write_dos1_floppy(test_file_path / "floppy3.img");
+	ASSERT_TRUE(Mount("A " + P("floppy1.img")).has_value());
+	ASSERT_TRUE(Mount("B " + P("floppy2.img")).has_value());
+	ASSERT_TRUE(Mounted('A'));
+	ASSERT_TRUE(Mounted('B'));
+	const auto before = MountedLetters();
+	EXPECT_FALSE(Mount(P("floppy3.img")).has_value());
+	EXPECT_EQ(MountedLetters(), before);
+}
+
+// The stub image.vhd never becomes a drive, so these check the letter MOUNT
+// picks; the integration test mounts a real hard disk image.
+TEST_F(MountTest, AHardDiskImageWithoutALetterTakesC)
+{
+	ASSERT_FALSE(Mounted('C'));
+	const auto result = Mount(P("image.vhd"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->type, MountType::HardDiskImage);
+	EXPECT_EQ(result->drive, 'C');
+}
+
+TEST_F(MountTest, AHardDiskImageWithoutALetterPassesOverDWhenCIsTaken)
+{
+	ASSERT_TRUE(Mount("C " + P("plain_dir")).has_value());
+	const auto result = Mount(P("image.vhd"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'E');
+}
+
+// The letter follows the drive type, so -t names it for a folder too.
+TEST_F(MountTest, AFolderMountedAsAFloppyWithoutALetterTakesA)
+{
+	const auto result = Mount(P("plain_dir") + " -t floppy");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'A');
+	EXPECT_TRUE(Mounted('A'));
+	EXPECT_FALSE(Mounted('C'));
+}
+
+TEST_F(MountTest, AFolderMountedAsACdWithoutALetterTakesD)
+{
+	const auto result = Mount(P("plain_dir") + " -t cdrom");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	EXPECT_TRUE(Mounted('D'));
+	EXPECT_FALSE(Mounted('C'));
+}
+
+// A drive number names a BIOS disk, not a letter; MOUNT cannot pick one.
+TEST_F(MountTest, FsNoneWithoutALetterIsRefused)
+{
+	const auto before = MountedLetters();
+	EXPECT_FALSE(Mount(P("raw.dat") + " -t floppy -fs none").has_value());
+	EXPECT_EQ(MountedLetters(), before);
+	EXPECT_EQ(imageDiskList[0], nullptr);
+}
+
+TEST_F(MountTest, AWildcardFloppySetWithALetterMountsAsFloppies)
+{
+	write_dos1_floppy(test_file_path / "set1.img");
+	write_dos1_floppy(test_file_path / "set2.img");
+	const auto result = Mount("A " + P("set?.img"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->type, MountType::FloppyImage);
+	EXPECT_EQ(result->paths.size(), 2u);
+	EXPECT_TRUE(Mounted('A'));
+}
+
+TEST_F(MountTest, AMissingPathWithoutALetterTakesNoLetter)
+{
+	const auto before = MountedLetters();
+	EXPECT_FALSE(Mount(P("no_such_dir")).has_value());
+	EXPECT_FALSE(Mount(P("no_such_disk.img")).has_value());
+	EXPECT_EQ(MountedLetters(), before);
+}
+
+TEST_F(MountTest, ADriveWithItsColonStaysTheDrive)
+{
+	ASSERT_FALSE(Mounted('C'));
+	const auto result = Mount("E: " + P("plain_dir"));
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'E');
+	EXPECT_TRUE(Mounted('E'));
+	EXPECT_FALSE(Mounted('C'));
 }
 
 } // namespace

@@ -521,6 +521,34 @@ TEST_F(PackageStartTest, APackageWithoutACMountSaysSo)
 	EXPECT_TRUE(control->package_mounts_drive);
 }
 
+TEST_F(PackageStartTest, ALetterlessMountLineIsADriveOfThePackagesOwn)
+{
+	PackageStart::Package package = {};
+	package.path                  = "/g/game.zip";
+	package.base_dir              = tmp;
+	package.confs.push_back({"/g/game.zip/dosbox.conf",
+	                         "[autoexec]\nmount .\nimgmount CD.ISO -t iso\n",
+	                         ""});
+	PackageStart::LoadPackage(*control, package, true);
+	EXPECT_TRUE(control->package_conf_loaded);
+	EXPECT_TRUE(control->package_mounts_drive);
+	EXPECT_FALSE(control->package_mounts_c);
+	EXPECT_TRUE(control->package_mounts_letterless);
+}
+
+TEST_F(PackageStartTest, APackageWithLetteredLinesOnlyHasNoLetterlessOne)
+{
+	PackageStart::Package package = {};
+	package.path                  = "/g/game.zip";
+	package.base_dir              = tmp;
+	package.confs.push_back({"/g/game.zip/dosbox.conf",
+	                         "[autoexec]\nimgmount d CD.ISO -t iso\n",
+	                         ""});
+	PackageStart::LoadPackage(*control, package, true);
+	EXPECT_TRUE(control->package_mounts_drive);
+	EXPECT_FALSE(control->package_mounts_letterless);
+}
+
 // A package that mounts nothing keeps the generated mount of the archive; an
 // unmount is no mount.
 TEST_F(PackageStartTest, APackageThatMountsNoDriveSaysSo)

@@ -24,9 +24,11 @@ struct Result {
 	// The package's [autoexec] lines as they run, or with mounts_only its
 	// MOUNT lines.
 	std::vector<std::string> lines = {};
-	// Its MOUNT lines mount some drive, and C:.
-	bool mounts_drive = false;
-	bool mounts_c     = false;
+	bool mounts_drive      = false;
+	bool mounts_c          = false;
+	bool mounts_letterless = false;
+	// A letterless line mounts the package itself.
+	bool letterless_mounts_package = false;
 };
 
 Result Apply(Config& conf, const PackageStart::Package& package, bool mounts_only);

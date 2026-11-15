@@ -77,6 +77,7 @@ game/
 | CD image as D: | `mount d cd/game.iso -t iso -pr` |
 | Hard-disk image | `mount f hdd.img -t hdd -pr` |
 | Label, read-only | `mount e c -pr -label GAMES -ro` |
+| Letter picked by MOUNT | `mount cd/game.iso -pr` (D:, or beside the CD drives) |
 | Unmount | `mount -u a` |
 | List drives | `mount` |
 
@@ -90,6 +91,29 @@ game/
 - Images: raw FAT images (floppy 160K to 2.88M, hard disk), ISO, CUE+BIN. Also
   `-fs none` (bootable, no DOS filesystem), `-chs C,H,S`, `-ide`; `mount /?`
   lists all.
+- Leave the letter out and MOUNT picks the first free one of its kind. Floppy images
+  take A: or B:. CD images (ISO, cue, `.isz`, `games.zip/cd/game.iso`) take
+  D: and up, and with CD drives mounted a new one goes right after or right
+  before them, because MSCDEX needs CD letters in a row. Archives, folders
+  and hard-disk images take C:, then E: and up. The success line names the
+  letter.
+- The letter follows the type, so `-t floppy` on a folder picks A: and
+  `-t cdrom` picks D:. A first word of one letter or digit is always the
+  drive, so a folder named c needs `mount e c`.
+- `mount game.zip -run GAME` (no letter) starts GAME on a drive that already
+  shows that archive, or that folder for a folder path, instead of mounting
+  it twice. MOUNT skips a drive listed as changed, lost or offline, and it
+  mounts anew with a second path, typed archive options (`-ro`, `-label`,
+  `-root`, ...), `-size`, `-freesize` or `-chs`, or `-run` without a name.
+- While the archive or folder is a running game package, a drive showing a
+  part of it (its inner archive, a subfolder) counts too: the package from
+  the command line for the whole session, one mounted at the prompt until
+  its lines have run.
+- With no free letter of its kind, MOUNT mounts nothing and prints the path,
+  then `cannot be mounted without a drive letter: no letter of its kind is
+  free.` Name a free letter instead; a CD image needs one right next to the
+  CD drives. `-t overlay` always needs the letter. With `-fs none`, give a
+  letter from A: to D: or a drive number from 0 to 3.
 - `-ro`: writes answer `Access denied - 'e:\new.txt'`.
 - Success lines: `Local directory game/c/ mounted as E drive`,
   `FAT image <path> mounted as A drive`, `CD-ROM image <path> mounted as D drive`.

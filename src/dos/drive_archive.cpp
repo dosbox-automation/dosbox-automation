@@ -889,6 +889,11 @@ const std::string& ArchiveDrive::SourcePath() const
 	return impl->source_path;
 }
 
+const std::string& ArchiveDrive::EnteredFrom() const
+{
+	return impl->options.entered_from;
+}
+
 int64_t ArchiveDrive::RetainedMemoryBytes() const
 {
 	return impl->retained_bytes;

@@ -339,6 +339,114 @@ TEST(PackageAutoexec, MountLetterNamesTheDriveAMountLineMounts)
 	EXPECT_FALSE(MountLetter("GAME C"));
 }
 
+TEST(PackageAutoexec, ADriveWordIsOneLetterOrDigitWithOrWithoutItsColon)
+{
+	for (const auto* word : {"C", "c", "c:", "Z:", "3", "0:"}) {
+		EXPECT_TRUE(IsDriveWord(word)) << word;
+	}
+	for (const auto* word : {"", "CD", "C:\\", "?", "?:", ".", "GAME.ISO", "c:game", "-u"}) {
+		EXPECT_FALSE(IsDriveWord(word)) << word;
+	}
+}
+
+// Without a letter every word is a path, and the letter is MOUNT's
+// to pick when the line runs.
+TEST(PackageAutoexec, ALetterlessLineHasEveryPathNamedAgainstTheArchive)
+{
+	const auto e = Entries({"GAME.ISO", "DISK1.IMG", "DISK2.IMG", "XCOM/XCOM.EXE"});
+	const auto r = RewriteEach({"imgmount GAME.ISO -t iso",
+	                            "mount DISK1.IMG DISK2.IMG",
+	                            "mount XCOM"},
+	                           Zip,
+	                           "",
+	                           e);
+	EXPECT_EQ(r.lines,
+	          (Paths{"imgmount \"/games/lol.zip/GAME.ISO\" -t iso",
+	                 "mount \"/games/lol.zip/DISK1.IMG\" \"/games/lol.zip/DISK2.IMG\"",
+	                 "mount \"/games/lol.zip\" -root \"XCOM\""}));
+	EXPECT_FALSE(MountLetter("mount GAME.ISO"));
+	EXPECT_FALSE(MountLetter("mount GAME.ISO d"));
+	EXPECT_FALSE(MountLetter("imgmount DISK1.IMG DISK2.IMG -t floppy"));
+	EXPECT_EQ(MountLetter("mount d GAME.ISO"), 'D');
+}
+
+TEST(PackageAutoexec, OnlyALineThatMakesADosDriveMountsADrive)
+{
+	EXPECT_TRUE(MountsADrive("mount c ."));
+	EXPECT_TRUE(MountsADrive("mount GAME.ISO"));
+	EXPECT_TRUE(MountsADrive("mount GAME.ISO >nul"));
+	EXPECT_FALSE(MountsADrive("mount"));
+	EXPECT_FALSE(MountsADrive("mount -u c"));
+	EXPECT_FALSE(MountsADrive("mount -cache trim"));
+	EXPECT_FALSE(MountsADrive("mount -reconnect d"));
+	EXPECT_FALSE(MountsADrive("mount >nul"));
+	EXPECT_FALSE(MountsADrive("mount -cache trim >nul"));
+	EXPECT_FALSE(MountsADrive("imgmount 2 hdd.img -t hdd -fs none"));
+	EXPECT_FALSE(MountsADrive("echo mount c ."));
+}
+
+// MOUNT turns a letter with -fs none into a drive number, and -cache or
+// -reconnect anywhere make the line a management command.
+TEST(PackageAutoexec, ALetterDoesNotMakeADriveOfAManagementLine)
+{
+	EXPECT_FALSE(MountsADrive("imgmount c hdd.img -t hdd -fs none"));
+	EXPECT_FALSE(MountsADrive("imgmount c hdd.img -FS NONE"));
+	EXPECT_FALSE(MountsADrive("mount c . -cache"));
+	EXPECT_FALSE(MountsADrive("mount c . -reconnect d"));
+	EXPECT_FALSE(MountsADrive("mount . -cache trim"));
+	EXPECT_FALSE(MountLetter("imgmount c hdd.img -t hdd -fs none"));
+	EXPECT_FALSE(MountLetter("mount c . -cache"));
+	EXPECT_TRUE(MountsADrive("imgmount c hdd.img -t hdd -fs fat"));
+	EXPECT_EQ(MountLetter("imgmount c hdd.img -t hdd -fs fat"), 'C');
+}
+
+// Only a line of the archive itself gives a drive that a later run finds;
+// an image or an inner archive from it is a drive of another kind.
+TEST(PackageAutoexec, ALetterlessLineMountsThePathItself)
+{
+	EXPECT_TRUE(MountsWithoutLetter("mount \"/games/a.zip\"", "/games/a.zip"));
+	EXPECT_TRUE(MountsWithoutLetter("mount \"/games/a.zip\" -root \"GAME\" >nul",
+	                                "/games/a.zip"));
+	EXPECT_FALSE(MountsWithoutLetter("imgmount \"/games/a.zip/cd/x.iso\" -t iso",
+	                                 "/games/a.zip"));
+	EXPECT_FALSE(MountsWithoutLetter("mount \"/games/a.zip/inner.zip\"",
+	                                 "/games/a.zip"));
+	EXPECT_FALSE(MountsWithoutLetter("mount \"/games/a.zipper\"", "/games/a.zip"));
+	EXPECT_FALSE(MountsWithoutLetter("mount \"/data\"", "/games/a.zip"));
+	EXPECT_FALSE(MountsWithoutLetter("mount c \"/games/a.zip\"", "/games/a.zip"));
+	EXPECT_FALSE(MountsWithoutLetter("mount -u c", "/games/a.zip"));
+	EXPECT_FALSE(MountsWithoutLetter("echo mount \"/games/a.zip\"",
+	                                 "/games/a.zip"));
+}
+
+// The rewrite doubles a '%' for the batch reader.
+TEST(PackageAutoexec, ALetterlessLineOfAPathWithAPercentMountsThePath)
+{
+	std::string why = {};
+	const auto line = RewriteLine("mount GAME",
+	                              "/games/100% Retro.zip",
+	                              "",
+	                              Entries({"GAME/", "GAME/A.EXE"}),
+	                              why);
+	ASSERT_TRUE(line) << why;
+	EXPECT_TRUE(MountsWithoutLetter(*line, "/games/100% Retro.zip")) << *line;
+}
+
+TEST(PackageAutoexec, TheCacheCommandKeepsItsArgument)
+{
+	const auto e    = Entries({"GAME.ISO"});
+	std::string why = {};
+	EXPECT_EQ(RewriteLine("mount -cache trim", Zip, "", e, why),
+	          "mount -cache trim");
+	EXPECT_TRUE(why.empty());
+}
+
+TEST(PackageAutoexec, AQuotedLetterIsTheLetterMountReads)
+{
+	EXPECT_EQ(MountLetter("mount \"C\" ."), 'C');
+	EXPECT_EQ(MountLetter("mount d GAME.ISO >nul"), 'D');
+}
+
 // MOUNT's own options that take a value keep it; it is no path.
 TEST(PackageAutoexec, OptionValuesAreNoPaths)
 {

@@ -523,6 +523,9 @@ public:
 		std::shared_ptr<ArchiveMount::FileLock> scratch_lock = {};
 		// Released after the source, by the drive.
 		std::shared_ptr<HeldResources> held = {};
+		// The archive MOUNT was given when it entered a house archive's
+		// inner one by itself (UTF-8); empty otherwise.
+		std::string entered_from = {};
 	};
 	struct CreateResult {
 		enum class Failure {
@@ -612,6 +615,7 @@ public:
 	const ArchiveMount::ArchiveTree& Tree() const;
 	// The archive with the chain to the drive's level, as MOUNT names it.
 	const std::string& SourcePath() const;
+	const std::string& EnteredFrom() const;
 	int64_t RetainedMemoryBytes() const;
 
 private:

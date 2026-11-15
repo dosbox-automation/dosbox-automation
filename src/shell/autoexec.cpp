@@ -467,6 +467,18 @@ AutoExecModule::AutoExecModule(Section* configuration)
 				has_archive = true;
 				break;
 			}
+			// After its MOUNT lines without a letter the archive goes on
+			// without one, so NAME starts where those lines put it.
+			if (control->package_conf_loaded &&
+			    control->package_mounts_letterless &&
+			    MountRun::IsProgramName(arguments->run)) {
+				if (const auto line = AutoexecArchive::RunAfterLetterlessLines(
+				            absolute, arguments->run)) {
+					AddLine(Placement::CommandsAfterAutoexecSection, *line);
+					has_archive = true;
+					break;
+				}
+			}
 			const auto lines = AutoexecArchive::ArchiveLines(
 			        absolute, arguments->run);
 			if (!lines) {
@@ -524,6 +536,15 @@ AutoExecModule::AutoExecModule(Section* configuration)
 			drive_c_directory.clear();
 			has_dir_or_command = false;
 			has_archive        = true;
+		} else if (from_package && control->package_mounts_letterless && run_named) {
+			const auto folder = std_fs::absolute(drive_c_directory).string();
+			if (const auto line = AutoexecArchive::RunAfterLetterlessLines(
+			            folder, arguments->run)) {
+				AddLine(Placement::CommandsAfterAutoexecSection, *line);
+				drive_c_directory.clear();
+				has_dir_or_command = false;
+				has_archive        = true;
+			}
 		} else if (run_named) {
 			const auto folder = std_fs::absolute(drive_c_directory).string();
 			if (const auto lines = AutoexecArchive::ArchiveLines(folder,

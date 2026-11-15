@@ -182,7 +182,7 @@ protected:
 		if (y_replaced) {
 			Drives.at(drive_index('Y')) = previous_y;
 		}
-		for (char d : {'A', 'D', 'E', 'F'}) {
+		for (char d : {'A', 'B', 'C', 'D', 'E', 'F', 'G'}) {
 			if (Drives.at(drive_index(d))) {
 				UnmountHelper(d);
 			}
@@ -297,6 +297,7 @@ protected:
 	// D: from a disc holding iso-names/joliet.iso (ada-deu0).
 	void ExpectCdDriveReachesItsZips(const std::string& chain_head)
 	{
+		ASSERT_TRUE(Drives.at(drive_index('D'))) << "MOUNT made no drive D:";
 		EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\SHORT.ZIP"),
 		          chain_head + "/SHORT.ZIP");
 		EXPECT_EQ(MOUNT::HostPathOfDosPath("D:\\ADVENT\\LONG_GAM.ZIP"),
@@ -2737,6 +2738,60 @@ TEST_F(MountPackageTest, TheArchiveMountedAgainKeepsTheTypedSwitches)
 	                                            " -run GAME.EXE"}));
 }
 
+TEST_F(MountPackageTest, ANamedRunAfterLetterlessLinesNamesTheArchiveWithoutALetter)
+{
+	const auto zip = PackageZip("[autoexec]\nmount .\n");
+	ASSERT_TRUE(Mount("D " + zip.string() + " -run GAME.EXE").has_value());
+	const auto archive = ArchiveMount::PathToUtf8(std::filesystem::canonical(zip));
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"mount \"" + archive + "\"",
+	                                    "MOUNT \"" + archive + "\" -run GAME.EXE"}));
+}
+
+// Letterless lines that mount something else leave the letter to the
+// archive, which goes back on it first so none of them takes it.
+TEST_F(MountPackageTest, LetterlessLinesOfAnotherPathKeepTheLetterForTheArchive)
+{
+	const auto host = tmp / "data";
+	std::filesystem::create_directories(host);
+	const auto host_line = "mount \"" + ArchiveMount::PathToUtf8(host) + "\"";
+	const auto zip = PackageZip("[autoexec]\n" + host_line + "\n");
+	ASSERT_TRUE(Mount("C " + zip.string() + " -run GAME.EXE").has_value());
+	const auto archive = ArchiveMount::PathToUtf8(std::filesystem::canonical(zip));
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"MOUNT C \"" + archive + "\"",
+	                                    host_line,
+	                                    "MOUNT C -run GAME.EXE"}));
+}
+
+// An image from the archive gives no drive of the archive for NAME.
+TEST_F(MountPackageTest, ALetterlessImageLineKeepsTheLetterForTheArchive)
+{
+	const auto zip = Built("pkg.zip",
+	                       Kind::ZipStored,
+	                       {{"dosbox.conf", "[autoexec]\nmount disk.img -t floppy\n"},
+	                        {"GAME.EXE", "MZ"},
+	                        {"disk.img", "x"}});
+	ASSERT_TRUE(Mount("D " + zip.string() + " -run GAME.EXE").has_value());
+	const auto archive = ArchiveMount::PathToUtf8(std::filesystem::canonical(zip));
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"MOUNT D \"" + archive + "\"",
+	                                    "mount \"" + archive + "/disk.img\" -t floppy",
+	                                    "MOUNT D -run GAME.EXE"}));
+}
+
+// Typed switches ask for a mount of their own, which keeps the letter.
+TEST_F(MountPackageTest, ALetterlessLineAndTypedSwitchesKeepTheLetterForTheArchive)
+{
+	const auto zip = PackageZip("[autoexec]\nmount .\n");
+	ASSERT_TRUE(Mount("D " + zip.string() + " -ro -run GAME.EXE -exit").has_value());
+	const auto archive = ArchiveMount::PathToUtf8(std::filesystem::canonical(zip));
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"MOUNT D \"" + archive + "\" -ro",
+	                                    "mount \"" + archive + "\"",
+	                                    "MOUNT D -run GAME.EXE -exit"}));
+}
+
 TEST_F(MountPackageTest, TheArchiveMountedAgainKeepsRootAndScratch)
 {
 	const auto zip = Built("pkg.zip",
@@ -3152,6 +3207,24 @@ TEST_F(MountArchiveTest, ACdDriveFromAMode2RawCueReachesItsZips)
 	ExpectCdDriveReachesItsZips(CanonicalUtf8(cue));
 }
 
+TEST_F(MountArchiveTest, ACdDriveFromAMode2XaCueReachesItsZips)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto cue = Cd::WriteCueDisc(tmp, "disc", iso, Cd::Layout::Mode2Xa, "MODE2/2336");
+	ASSERT_TRUE(Mount("D " + cue.string() + " -t iso").has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(cue));
+}
+
+TEST_F(MountArchiveTest, ACdDriveFromABareMode2XaImageReachesItsZips)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	Cd::WriteBytes(tmp / "xa.iso", Cd::Wrap(iso, Cd::Layout::Mode2Xa));
+	ASSERT_TRUE(Mount("D " + (tmp / "xa.iso").string() + " -t iso").has_value());
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(tmp / "xa.iso"));
+}
+
 TEST_F(MountArchiveTest, ACdDriveFromARawIsoReachesItsZips)
 {
 	namespace Cd   = CdImageFixtures;
@@ -3197,6 +3270,341 @@ TEST_F(MountArchiveTest, ACdDriveFromAnIsoInAZipReachesItsZipsThroughTheZip)
 	                       {{"cd/", "", true}, {"cd/disc.iso", std::string(iso.begin(), iso.end())}});
 	ASSERT_TRUE(Mount("D " + zip.string() + "/cd/disc.iso").has_value());
 	ExpectCdDriveReachesItsZips(CanonicalUtf8(zip) + "/cd/disc.iso");
+}
+
+TEST_F(MountArchiveTest, AZipWithoutALetterTakesC)
+{
+	const auto zip = Built("game.zip", Kind::ZipDeflate);
+	ASSERT_FALSE(Drives.at(drive_index('C')));
+	const auto result = Mount(zip.string());
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'C');
+	ASSERT_TRUE(DriveAt('C'));
+	EXPECT_TRUE(DriveAt('C')->FileExists("README.TXT"));
+}
+
+TEST_F(MountArchiveTest, AZipWithoutALetterPassesOverDWhenCIsTaken)
+{
+	const auto first  = Built("first.zip", Kind::ZipDeflate);
+	const auto second = Built("second.zip", Kind::ZipDeflate, {{"other.txt", "two"}});
+	ASSERT_TRUE(Mount("C " + first.string()).has_value());
+	ASSERT_TRUE(DriveAt('C'));
+	const auto result = Mount(second.string());
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'E');
+	EXPECT_TRUE(DriveAt('E'));
+	EXPECT_FALSE(Drives.at(drive_index('D')));
+}
+
+TEST_F(MountArchiveTest, ACueWithoutALetterTakesD)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto cue = Cd::WriteCueDisc(tmp, "disc", iso, Cd::Layout::Mode1Raw, "MODE1/2352");
+	const auto result = Mount(cue.string());
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(cue));
+	EXPECT_FALSE(Drives.at(drive_index('C')));
+}
+
+TEST_F(MountArchiveTest, AnIsoWithoutALetterTakesEWhenDIsTaken)
+{
+	const auto zip  = Built("game.zip", Kind::ZipDeflate);
+	const auto disc = NamesDisc(tmp, "joliet.iso");
+	ASSERT_TRUE(Mount("D " + zip.string()).has_value());
+	ASSERT_TRUE(DriveAt('D'));
+	const auto result = Mount(disc.string());
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'E');
+	EXPECT_TRUE(Drives.at(drive_index('E')));
+	EXPECT_FALSE(Drives.at(drive_index('C')));
+}
+
+TEST_F(MountArchiveTest, AnIsoInAZipWithoutALetterTakesD)
+{
+	namespace Cd   = CdImageFixtures;
+	const auto iso = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto zip = Built("discs.zip",
+	                       Kind::ZipStored,
+	                       {{"cd/", "", true}, {"cd/disc.iso", std::string(iso.begin(), iso.end())}});
+	const auto result = Mount(zip.string() + "/cd/disc.iso");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	ExpectCdDriveReachesItsZips(CanonicalUtf8(zip) + "/cd/disc.iso");
+}
+
+TEST_F(MountArchiveTest, AFloppyInAZipWithoutALetterTakesA)
+{
+	const auto zip    = Built("disks.zip", Kind::ZipStored, Images());
+	const auto result = Mount(zip.string() + "/disks/disk1.img");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->type, MountType::FloppyImage);
+	EXPECT_EQ(result->drive, 'A');
+	EXPECT_TRUE(Drives.at(drive_index('A')));
+	EXPECT_FALSE(Drives.at(drive_index('C')));
+}
+
+TEST_F(MountArchiveTest, AnIszWithoutALetterTakesD)
+{
+	namespace Cd      = CdImageFixtures;
+	const auto iso    = Cd::ReadAll(Cd::IsoNames / "joliet.iso");
+	const auto packed = ArchiveFixtures::MakeIsz(std::string(iso.begin(), iso.end()),
+	                                             ArchiveFixtures::IszChunk::Zlib);
+	ArchiveFixtures::WriteBytes(tmp / "game.isz",
+	                            std::vector<uint8_t>(packed.begin(), packed.end()));
+	const auto result = Mount((tmp / "game.isz").string());
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	EXPECT_TRUE(Drives.at(drive_index('D')));
+	EXPECT_FALSE(Drives.at(drive_index('C')));
+}
+
+TEST_F(MountArchiveTest, ARunWithoutALetterStartsOnTheDriveThatHoldsTheArchive)
+{
+	const auto zip = Built("two.zip", Kind::ZipStored, TwoPrograms());
+	ASSERT_TRUE(Mount("D " + zip.string()).has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(zip.string() + " -run GAME.EXE");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	EXPECT_FALSE(Drives.at(drive_index('C')));
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"D:", "D:\\GAME.EXE"}));
+}
+
+// A typed archive switch asks for a mount of its own; the held drive has
+// none of it.
+TEST_F(MountArchiveTest, ARunWithArchiveSwitchesDoesNotTakeTheHeldDrive)
+{
+	const auto zip = Built("two.zip", Kind::ZipStored, TwoPrograms());
+	ASSERT_TRUE(Mount("D " + zip.string()).has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(zip.string() + " -label OTHER -run GAME.EXE");
+	EXPECT_FALSE(result.has_value() && result->drive == 'D');
+	EXPECT_NE(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"D:", "D:\\GAME.EXE"}));
+}
+
+// -run without a name opens the archive's package or menu, which the held
+// drive never had; a second mount meets the sidecar in use.
+TEST_F(MountArchiveTest, ARunWithoutANameDoesNotTakeTheHeldDrive)
+{
+	const auto zip = Built("two.zip", Kind::ZipStored, TwoPrograms());
+	ASSERT_TRUE(Mount("D " + zip.string()).has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(zip.string() + " -run");
+	EXPECT_FALSE(result.has_value() && result->drive == 'D');
+	EXPECT_TRUE(SHELL_TakePendingCommands().empty());
+}
+
+TEST_F(MountArchiveTest, ARunDoesNotTakeAHeldDriveThatIsNotReady)
+{
+	const auto zip = Built("two.zip", Kind::ZipStored, TwoPrograms());
+	ASSERT_TRUE(Mount("D " + zip.string()).has_value());
+	SHELL_TakePendingCommands();
+	auto drive = DriveAt('D');
+	ASSERT_TRUE(drive);
+	std::error_code ec = {};
+	std::filesystem::last_write_time(zip,
+	                                 std::filesystem::last_write_time(zip, ec) +
+	                                         std::chrono::minutes(1),
+	                                 ec);
+	ASSERT_FALSE(ec) << ec.message();
+	EXPECT_FALSE(drive->FileOpen("GAME.EXE", OPEN_READ));
+	ASSERT_EQ(drive->State(), ArchiveMountState::Changed);
+	const auto result = Mount(zip.string() + " -run GAME.EXE");
+	EXPECT_FALSE(result.has_value() && result->drive == 'D');
+	EXPECT_TRUE(SHELL_TakePendingCommands().empty());
+}
+
+// A house archive's drive shows its inner archive; while it is a running
+// package, that drive holds it.
+TEST_F(MountArchiveTest, ARunTakesTheEnteredDriveOfAnActivePackage)
+{
+	const auto house = House("two.zip", TwoPrograms());
+	ASSERT_TRUE(Mount("D " + house.string()).has_value());
+	SHELL_TakePendingCommands();
+	PackageRuntime::MarkActive(house);
+	const auto result = Mount(house.string() + " -run GAME.EXE");
+	PackageRuntime::Release(house);
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	EXPECT_FALSE(Drives.at(drive_index('C')));
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"D:", "D:\\GAME.EXE"}));
+}
+
+// Outside a package an archive inside the named one is another archive.
+TEST_F(MountArchiveTest, ARunDoesNotTakeADriveOfAnArchiveInsideTheNamedOne)
+{
+	const auto outer = Outer("coll.zip",
+	                         "two.zip",
+	                         Kind::ZipStored,
+	                         Kind::ZipStored,
+	                         TwoPrograms());
+	ASSERT_TRUE(Mount("D " + outer.string() + "/two.zip").has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(outer.string() + " -run GAME.EXE");
+	EXPECT_FALSE(result.has_value() && result->drive == 'D');
+	EXPECT_NE(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"D:", "D:\\GAME.EXE"}));
+}
+
+TEST_F(MountArchiveTest, ARunTakesTheDriveThatShowsTheFolder)
+{
+	const auto folder = tmp / "game";
+	std::filesystem::create_directories(folder);
+	std::ofstream(folder / "GAME.EXE", std::ios::binary) << "MZ";
+	ASSERT_TRUE(Mount("D " + folder.string()).has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(folder.string() + " -run GAME.EXE");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	EXPECT_FALSE(Drives.at(drive_index('C')));
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"D:", "D:\\GAME.EXE"}));
+}
+
+// A game folder's letterless line mounts a folder inside it.
+TEST_F(MountArchiveTest, ARunTakesADriveInsideTheFolderOfAnActivePackage)
+{
+	const auto package = tmp / "pkg";
+	std::filesystem::create_directories(package / "game");
+	std::ofstream(package / "game" / "GAME.EXE", std::ios::binary) << "MZ";
+	ASSERT_TRUE(Mount("D " + (package / "game").string()).has_value());
+	SHELL_TakePendingCommands();
+	PackageRuntime::MarkActive(package);
+	const auto result = Mount(package.string() + " -run GAME.EXE");
+	PackageRuntime::Release(package);
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"D:", "D:\\GAME.EXE"}));
+}
+
+TEST_F(MountArchiveTest, ARunDoesNotTakeADriveInsideAFolderThatIsNoPackage)
+{
+	const auto parent = tmp / "parent";
+	std::filesystem::create_directories(parent / "game");
+	std::ofstream(parent / "game" / "GAME.EXE", std::ios::binary) << "MZ";
+	std::ofstream(parent / "GAME.EXE", std::ios::binary) << "MZ";
+	ASSERT_TRUE(Mount("D " + (parent / "game").string()).has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(parent.string() + " -run GAME.EXE");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'C');
+}
+
+// MOUNT entered the house archive's inner one by itself; the user named
+// only the outer.
+TEST_F(MountArchiveTest, ARunTakesTheDriveOfAHouseArchiveItEnteredItself)
+{
+	const auto house = House("two.zip", TwoPrograms());
+	ASSERT_TRUE(Mount("D " + house.string()).has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(house.string() + " -run GAME.EXE");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'D');
+	EXPECT_EQ(SHELL_TakePendingCommands(),
+	          (std::vector<std::string>{"D:", "D:\\GAME.EXE"}));
+}
+
+// Only a line a fresh mount would take as it is starts on the held drive.
+TEST_F(MountArchiveTest, ARunWithASecondPathDoesNotTakeTheHeldDrive)
+{
+	const auto zip   = Built("two.zip", Kind::ZipStored, TwoPrograms());
+	const auto other = Built("other.zip", Kind::ZipStored, TwoPrograms());
+	ASSERT_TRUE(Mount("D " + zip.string()).has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(zip.string() + " " + other.string() +
+	                          " -run GAME.EXE");
+	EXPECT_FALSE(result.has_value() && result->drive == 'D');
+	EXPECT_TRUE(SHELL_TakePendingCommands().empty());
+}
+
+TEST_F(MountArchiveTest, ARunWithAGeometryOptionDoesNotTakeTheHeldDrive)
+{
+	const auto folder = tmp / "game";
+	std::filesystem::create_directories(folder);
+	std::ofstream(folder / "GAME.EXE", std::ios::binary) << "MZ";
+	ASSERT_TRUE(Mount("D " + folder.string()).has_value());
+	SHELL_TakePendingCommands();
+	const auto result = Mount(folder.string() + " -freesize 10 -run GAME.EXE");
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'C');
+}
+
+TEST_F(MountArchiveTest, AWildcardCdSetWithALetterMountsAsCds)
+{
+	NamesDisc(tmp, "joliet.iso", "cd1.iso");
+	NamesDisc(tmp, "primary.iso", "cd2.iso");
+	const auto result = Mount("D " + (tmp / "cd?.iso").string());
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->type, MountType::CdRomImage);
+	EXPECT_EQ(result->paths.size(), 2u);
+	EXPECT_TRUE(Drives.at(drive_index('D')));
+}
+
+// A CD drive on C: counts for the run too; D: and up are the letters a new
+// one may take.
+TEST_F(MountArchiveTest, ACdWithoutALetterBesideACdOnCIsRefusedWhenDIsTaken)
+{
+	const auto first  = NamesDisc(tmp, "joliet.iso");
+	const auto second = NamesDisc(tmp, "primary.iso");
+	const auto zip    = Built("game.zip", Kind::ZipDeflate);
+	ASSERT_TRUE(Mount("C " + first.string()).has_value());
+	ASSERT_TRUE(Mount("D " + zip.string()).has_value());
+	ASSERT_TRUE(Drives.at(drive_index('C')));
+	ASSERT_TRUE(Drives.at(drive_index('D')));
+	EXPECT_FALSE(Mount(second.string()).has_value());
+	for (char c = 'E'; c <= 'X'; ++c) {
+		EXPECT_FALSE(Drives.at(drive_index(c))) << c;
+	}
+}
+
+// MSCDEX takes a CD drive only next to the CD drives it has.
+TEST_F(MountArchiveTest, ACdWithoutALetterJoinsTheCdDrivesAfterTheLast)
+{
+	const auto first  = NamesDisc(tmp, "joliet.iso");
+	const auto second = NamesDisc(tmp, "primary.iso");
+	ASSERT_TRUE(Mount("F " + first.string()).has_value());
+	ASSERT_TRUE(Drives.at(drive_index('F')));
+	const auto result = Mount(second.string());
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'G');
+	EXPECT_TRUE(Drives.at(drive_index('G')));
+	EXPECT_FALSE(Drives.at(drive_index('D')));
+}
+
+TEST_F(MountArchiveTest, ACdWithoutALetterJoinsTheCdDrivesBeforeTheFirst)
+{
+	const auto first  = NamesDisc(tmp, "joliet.iso");
+	const auto second = NamesDisc(tmp, "primary.iso");
+	const auto zip    = Built("game.zip", Kind::ZipDeflate);
+	ASSERT_TRUE(Mount("F " + first.string()).has_value());
+	ASSERT_TRUE(Mount("G " + zip.string()).has_value());
+	ASSERT_TRUE(Drives.at(drive_index('G')));
+	const auto result = Mount(second.string());
+	ASSERT_TRUE(result.has_value());
+	EXPECT_EQ(result->drive, 'E');
+	EXPECT_TRUE(Drives.at(drive_index('E')));
+	EXPECT_FALSE(Drives.at(drive_index('D')));
+}
+
+TEST_F(MountArchiveTest, ACdWithoutALetterIsRefusedWhenNoLetterBesideTheCdDrivesIsFree)
+{
+	const auto first  = NamesDisc(tmp, "joliet.iso");
+	const auto second = NamesDisc(tmp, "primary.iso");
+	const auto zip    = Built("game.zip", Kind::ZipDeflate);
+	ASSERT_TRUE(Mount("D " + first.string()).has_value());
+	ASSERT_TRUE(Mount("E " + zip.string()).has_value());
+	ASSERT_TRUE(Drives.at(drive_index('D')));
+	ASSERT_TRUE(Drives.at(drive_index('E')));
+	EXPECT_FALSE(Mount(second.string()).has_value());
+	for (char c = 'F'; c <= 'X'; ++c) {
+		EXPECT_FALSE(Drives.at(drive_index(c))) << c;
+	}
 }
 
 // A chain level inside an archive is read as libarchive reads it: a cue has
@@ -3330,7 +3738,6 @@ TEST_F(MountArchiveTest, TheMenuSortsTheProgramsOfOneKindByName)
 	                                    "BIN\\AA0.EXE"}));
 }
 
-// Decision 4 (Stefan 2026-10-05): the mount stays, nothing runs.
 TEST_F(MountArchiveTest, ARunNameThatDoesNotResolveKeepsTheMount)
 {
 	const auto zip = Built("two.zip", Kind::ZipStored, TwoPrograms());

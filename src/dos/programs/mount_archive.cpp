@@ -738,7 +738,10 @@ bool MOUNT::MountArchive(MountParameters& params)
 	drive_options.owned_scratch_dir     = scratch->dir;
 	drive_options.scratch_lock          = scratch->lock;
 	drive_options.held                  = held;
-	drive_options.reconnect             = ArchiveDrive::ReconnectSpec{};
+	if (members.empty() && !house_member.empty()) {
+		drive_options.entered_from = PathToUtf8(resolved);
+	}
+	drive_options.reconnect = ArchiveDrive::ReconnectSpec{};
 	drive_options.reconnect->reopen =
 	        [resolved, limits, options, settings, members, house_member](
 	                std::string* why) -> ArchiveDrive::Reopened {

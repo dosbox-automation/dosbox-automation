@@ -8,6 +8,9 @@
 #include "dos/programs.h"
 #include "utils/string_utils.h"
 
+#include <cstddef>
+#include <iterator>
+
 bool CommandLine::FindExist(const std::string& name, bool remove)
 {
 	cmd_it it;
@@ -391,6 +394,20 @@ CommandLine::CommandLine(const std::string_view name, const std::string_view cmd
 	if (cmds.back().empty()) {
 		cmds.pop_back();
 	}
+}
+
+void CommandLine::PrependCommand(const std::string& value)
+{
+	cmds.push_front(value);
+}
+
+bool CommandLine::ReplaceCommand(unsigned int which, const std::string& value)
+{
+	if (which < 1 || which > cmds.size()) {
+		return false;
+	}
+	*std::next(cmds.begin(), static_cast<std::ptrdiff_t>(which - 1)) = value;
+	return true;
 }
 
 void CommandLine::Shift(unsigned int amount)

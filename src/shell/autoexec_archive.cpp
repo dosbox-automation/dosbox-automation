@@ -62,7 +62,9 @@ std::optional<Argument> Classify(const std::filesystem::path& path)
 
 namespace {
 
-std::optional<std::string> MountOfC(const std::string& path)
+// `drive` is "C " or "" for MOUNT to pick the letter.
+std::optional<std::string> MountOf(const std::string& path,
+                                   const std::string_view drive)
 {
 	const auto unquotable = [](const char c) {
 		const auto byte = static_cast<uint8_t>(c);
@@ -71,7 +73,13 @@ std::optional<std::string> MountOfC(const std::string& path)
 	if (path.empty() || std::any_of(path.begin(), path.end(), unquotable)) {
 		return {};
 	}
-	return "@Z:\\MOUNT.COM C \"" + AsBatchText(path) + "\"";
+	return "@Z:\\MOUNT.COM " + std::string(drive) + "\"" +
+	       AsBatchText(path) + "\"";
+}
+
+std::optional<std::string> MountOfC(const std::string& path)
+{
+	return MountOf(path, "C ");
 }
 
 } // namespace
@@ -91,6 +99,16 @@ std::optional<std::vector<std::string>> ArchiveLines(const std::string& path,
 	// Reached only when MOUNT queued nothing: the prompt stands at C: as
 	// for a directory argument.
 	return std::vector<std::string>{"@Z:\\MOUNT.COM -u C >NUL", *mount, "@C:"};
+}
+
+std::optional<std::string> RunAfterLetterlessLines(const std::string& path,
+                                                   const std::string_view run)
+{
+	const auto mount = MountOf(path, "");
+	if (!mount || !MountRun::IsProgramName(run)) {
+		return {};
+	}
+	return *mount + " -run " + AsBatchText(run) + " -exit";
 }
 
 std::optional<std::vector<std::string>> MountLines(const std::string& path)

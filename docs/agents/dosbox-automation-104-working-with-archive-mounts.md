@@ -67,6 +67,7 @@ export DOSBOX_API_TOKEN=$TOKEN
 | Task | DOS command |
 |---|---|
 | Archive as C: | `mount c game.zip -pr` |
+| Letter picked by MOUNT (C:, else E: and up) | `mount game.zip -pr` |
 | A folder inside it as the root | `mount c collection.zip -pr -root GAMES\KEEN4` |
 | Read-only, no sidecar | `mount c game.zip -pr -ro` |
 | Installer media, writes thrown away at unmount | `mount d setup.zip -pr -scratch` |

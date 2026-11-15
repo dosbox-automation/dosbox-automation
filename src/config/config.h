@@ -95,6 +95,8 @@ public:
 	bool package_is_folder    = false;
 	bool package_mounts_drive = false;
 	bool package_mounts_c     = false;
+	// One of them mounts a drive without a letter.
+	bool package_mounts_letterless = false;
 	// Its [autoexec] is empty or ends with C:.
 	bool package_ends_at_prompt = false;
 	std::vector<std_fs::path> loaded_config_paths_canonical = {};

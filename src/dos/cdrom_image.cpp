@@ -954,6 +954,23 @@ track_iter CDROM_Interface_Image::GetTrack(const uint32_t sector)
 	return track;
 }
 
+// Where the 2048 user bytes start in a stored data sector. A 2352-byte sector
+// opens with 12 sync and 4 header bytes (ECMA-130, 14), mode 2 adds the 8-byte
+// XA subheader, and a 2336-byte sector is stored from that subheader on.
+static uint32_t cooked_data_offset(const uint16_t stored_sector_size, const bool mode2)
+{
+	constexpr uint32_t SyncAndHeaderBytes = 16;
+	constexpr uint32_t XaSubheaderBytes   = 8;
+	constexpr uint16_t Mode2SectorBytes   = 2336;
+
+	if (mode2) {
+		return stored_sector_size == Mode2SectorBytes
+		             ? XaSubheaderBytes
+		             : SyncAndHeaderBytes + XaSubheaderBytes;
+	}
+	return stored_sector_size == BYTES_PER_RAW_REDBOOK_FRAME ? SyncAndHeaderBytes : 0;
+}
+
 bool CDROM_Interface_Image::ReadSector(uint8_t *buffer, const bool raw, const uint32_t sector)
 {
 	track_const_iter track = GetTrack(sector);
@@ -977,10 +994,8 @@ bool CDROM_Interface_Image::ReadSector(uint8_t *buffer, const bool raw, const ui
 	if (sector_size_without_subchannel != BYTES_PER_RAW_REDBOOK_FRAME && raw) {
 		return false;
 	}
-	if (sector_size_without_subchannel == BYTES_PER_RAW_REDBOOK_FRAME && !track->mode2 && !raw)
-		offset += 16;
-	if (track->mode2 && !raw)
-		offset += 24;
+	if (!raw)
+		offset += cooked_data_offset(sector_size_without_subchannel, track->mode2);
 
 #if 0 // Excessively verbose.. only enable if needed
 #ifdef DEBUG
@@ -1150,9 +1165,8 @@ bool CDROM_Interface_Image::CanReadPVD(TrackFile *file,
 	// Initialize our array in the event file->read() doesn't fully write it
 	uint8_t pvd[BYTES_PER_COOKED_REDBOOK_FRAME] = {0};
 
-	uint32_t seek = 16 * sector_size;  // first vd is located at sector 16
-	if (sector_size == BYTES_PER_RAW_REDBOOK_FRAME && !mode2) seek += 16;
-	if (mode2) seek += 24;
+	// first vd is located at sector 16
+	const uint32_t seek = 16 * sector_size + cooked_data_offset(sector_size, mode2);
 	file->read(pvd, seek, BYTES_PER_COOKED_REDBOOK_FRAME);
 	// pvd[0] = descriptor type, pvd[1..5] = standard identifier,
 	// pvd[6] = iso version (+8 for High Sierra)

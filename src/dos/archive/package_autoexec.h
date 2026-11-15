@@ -39,9 +39,21 @@ std::string Printable(std::string_view text);
 // A MOUNT or IMGMOUNT line, in any spelling.
 bool IsMountLine(std::string_view line);
 
-// The drive letter a MOUNT or IMGMOUNT line mounts; none for any other line
-// and for an unmount.
+// MOUNT's drive word: one letter or digit, with or without its colon. A first
+// word of any other shape is the path, and MOUNT picks the letter.
+bool IsDriveWord(std::string_view word);
+
+// The drive letter of a line that makes a DOS drive; none for any other line
+// and for a line without a letter.
 std::optional<char> MountLetter(std::string_view line);
+
+// A MOUNT or IMGMOUNT line that makes a DOS drive, with a letter or without
+// one: no unmount, -cache, -reconnect or -fs none.
+bool MountsADrive(std::string_view line);
+
+// A line that makes a drive without a letter from path itself (with -root or
+// without), not from an image or archive inside it.
+bool MountsWithoutLetter(std::string_view line, std::string_view path);
 
 // A relative path as the conf's folder sees it ("..", ".\C", "..\GAME.INST",
 // either slash, quotes stripped) as a utf8 path inside the archive; none when
