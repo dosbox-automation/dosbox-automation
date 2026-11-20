@@ -461,6 +461,24 @@ TEST_F(ArchiveDriveTest, AllocationInfoReportsTheDeclaredTotalAsUsedAndNothingFr
 	EXPECT_EQ(empty.total_clusters, 0);
 }
 
+// MOUNT -freesize on a read-only archive drive, for a game that checks the
+// free space of a drive it never writes to.
+TEST_F(ArchiveDriveTest, AMountGeometryIsReportedInPlaceOfTheDrivesOwn)
+{
+	drive_options.geometry = ArchiveDrive::MountGeometry{512, 32, 40010, 40000};
+	auto drive = Drive(Built("doom.zip", Kind::ZipStored, Game()));
+	ASSERT_TRUE(drive);
+	uint16_t bytes_sector = 0, total = 0, free = 0;
+	uint8_t sectors_cluster = 0;
+	ASSERT_TRUE(drive->AllocationInfo(&bytes_sector, &sectors_cluster, &total, &free));
+	EXPECT_EQ(bytes_sector, 512);
+	EXPECT_EQ(sectors_cluster, 32);
+	EXPECT_EQ(total, 40010);
+	EXPECT_EQ(free, 40000);
+	ASSERT_TRUE(drive->Geometry());
+	EXPECT_EQ(drive->Geometry()->free_clusters, 40000);
+}
+
 TEST_F(ArchiveDriveTest, LabelsAreFoldedToFatForm)
 {
 	EXPECT_EQ(ArchiveDrive::FoldLabel("doom"), "DOOM");

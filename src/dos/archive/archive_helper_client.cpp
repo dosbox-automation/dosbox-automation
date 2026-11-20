@@ -176,8 +176,17 @@ std::chrono::milliseconds RequestBudget(const ArchiveHelperClient::Options& opti
 
 struct ArchiveHelperClient::Impl {
 	// Every live client, for KillAll on the engine's exit paths.
-	static inline std::mutex registry_mutex          = {};
-	static inline std::unordered_set<Impl*> registry = {};
+	struct Registry {
+		std::mutex mutex                  = {};
+		std::unordered_set<Impl*> clients = {};
+	};
+	static Registry& LiveClients()
+	{
+		// Never destroyed: the drive table is a static of another unit
+		// and releases its archive drives while the process exits.
+		static auto* registry = new Registry();
+		return *registry;
+	}
 
 	std::filesystem::path archive = {};
 	int archive_fd    = -1; // the descriptor the policy validated
@@ -200,14 +209,16 @@ struct ArchiveHelperClient::Impl {
 
 	Impl()
 	{
-		std::lock_guard<std::mutex> lock(registry_mutex);
-		registry.insert(this);
+		auto& registry = LiveClients();
+		std::lock_guard<std::mutex> lock(registry.mutex);
+		registry.clients.insert(this);
 	}
 	~Impl()
 	{
 		CloseDescriptor(archive_fd);
-		std::lock_guard<std::mutex> lock(registry_mutex);
-		registry.erase(this);
+		auto& registry = LiveClients();
+		std::lock_guard<std::mutex> lock(registry.mutex);
+		registry.clients.erase(this);
 	}
 	Impl(const Impl&)            = delete;
 	Impl& operator=(const Impl&) = delete;
@@ -807,8 +818,9 @@ bool ArchiveHelperClient::Close()
 
 void ArchiveHelperClient::KillAll()
 {
-	std::lock_guard<std::mutex> lock(Impl::registry_mutex);
-	for (auto* client : Impl::registry) {
+	auto& registry = Impl::LiveClients();
+	std::lock_guard<std::mutex> lock(registry.mutex);
+	for (auto* client : registry.clients) {
 		if (client->child) {
 			client->child->Kill();
 		}
@@ -817,9 +829,10 @@ void ArchiveHelperClient::KillAll()
 
 int ArchiveHelperClient::LiveHelpers()
 {
-	std::lock_guard<std::mutex> lock(Impl::registry_mutex);
+	auto& registry = Impl::LiveClients();
+	std::lock_guard<std::mutex> lock(registry.mutex);
 	int live = 0;
-	for (auto* client : Impl::registry) {
+	for (auto* client : registry.clients) {
 		live += (client->child && client->child->IsAlive()) ? 1 : 0;
 	}
 	return live;

@@ -146,6 +146,7 @@ add_executable(dosbox_tests
     string_utils_tests.cpp
     # stubs.cpp
     support_tests.cpp
+    log_signals_tests.cpp
     test_home.cpp
     test_home.h
     test_home_tests.cpp

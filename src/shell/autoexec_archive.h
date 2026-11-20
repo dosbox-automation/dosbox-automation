@@ -4,7 +4,10 @@
 #ifndef DOSBOX_AUTOEXEC_ARCHIVE_H
 #define DOSBOX_AUTOEXEC_ARCHIVE_H
 
+#include "dos/archive/archive_source.h"
+
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -40,6 +43,20 @@ std::optional<std::string> RunAfterLetterlessLines(const std::string& path,
 
 // UniMenu on the current drive, after a package that stops at the prompt.
 std::string MenuLine();
+
+// DOSBox Staging's automount of a working folder's drives/<x> (autoexec.cpp,
+// AutoMountDetectedDrive), for a game package's archive (ada-4q30).
+struct DriveFolders {
+	std::vector<std::string> lines = {};
+	// What was left out, and why, for the log.
+	std::vector<std::string> notes = {};
+	bool mounts_c                  = false;
+};
+
+// read_conf gives the text of a drives/<x>.conf member, or none.
+DriveFolders DriveFolderLines(
+        const std::string& archive, const std::vector<ArchiveMount::Entry>& entries,
+        const std::function<std::optional<std::string>(const ArchiveMount::Entry&)>& read_conf);
 
 } // namespace AutoexecArchive
 

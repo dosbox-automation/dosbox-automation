@@ -52,11 +52,6 @@ bool LessFolded(const std::string& a, const std::string& b)
 	                                    });
 }
 
-bool IsWildcard(const char c)
-{
-	return c == '*' || c == '?';
-}
-
 bool HasControlByte(const std::string_view s)
 {
 	return std::any_of(s.begin(), s.end(), [](const char c) {
@@ -436,24 +431,10 @@ bool PathAllowed(const std::string_view path)
 		return false;
 	}
 	const auto segments = SplitPath(path);
-	if (std::any_of(segments.begin(), segments.end(), [](const auto s) {
-		    return s.empty();
-	    })) {
-		return false;
-	}
-	size_t i = 0;
-	while (i < segments.size() && segments[i] == "..") {
-		++i;
-	}
-	// `..` only with a minimum scope: `../game*`, not `../*`.
-	if (i > 0 &&
-	    (i == segments.size() ||
-	     std::all_of(segments[i].begin(), segments[i].end(), IsWildcard))) {
-		return false;
-	}
-	return std::none_of(segments.begin() + static_cast<std::ptrdiff_t>(i),
-	                    segments.end(),
-	                    [](const auto s) { return s == ".."; });
+	// A profile looks inside its archive or folder, never beside it.
+	return std::none_of(segments.begin(), segments.end(), [](const auto s) {
+		return s.empty() || s == "..";
+	});
 }
 
 bool PatternMatches(const std::string_view pattern, const std::string_view name)
@@ -625,7 +606,7 @@ std::optional<Match> FindPackage(const std::vector<Profile>& order,
 	const Listing listing(entries);
 	for (const auto& profile : order) {
 		for (const auto& path : profile.paths) {
-			if (!PathAllowed(path) || SplitPath(path).front() == "..") {
+			if (!PathAllowed(path)) {
 				continue;
 			}
 			Match match       = {};

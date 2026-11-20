@@ -156,6 +156,21 @@ DOSBOX_API_TOKEN=$TOKEN dosbox-automation game.zip --run KEEN4E --set webserver_
   Steam layouts) loads like a `-conf` file, after the primary conf and before
   your `-conf` files. It cannot set host-only settings such as `[webserver]`.
   `--set package_conf=off` switches that off.
+- When that conf's `[autoexec]` mounts no drive, the archive is C: before its
+  lines run. Lines that stop at the prompt (`C:` last, or no lines) get the
+  program menu after them. Any other lines get nothing after them: end them
+  with `exit` if the engine should quit when the game does.
+- `-freesize MB` on an archive mount sets the free space DOS sees. Without it
+  the drive reports the disk under its sidecar (at most about 1 GB), and a
+  read-only archive drive reports 0.
+- When such an archive has a `drives/` folder (DOSBox Staging's automount
+  layout: `drives/c/`, `drives/d/`, `drives/c.conf`), the engine mounts each
+  letter folder on its letter before the conf's `[autoexec]` runs. Floppy
+  images in `drives/a/` and `drives/b/` and ISO images elsewhere mount as
+  images; the engine leaves out a CUE or MDS image, or a folder typed
+  `cdrom`, `floppy` or `overlay`, and names it in the log. The archive has
+  one sidecar: the folder drive on C: is writable, further folder drives are
+  read-only (`-nosidecar`). A MOUNT at the prompt does not follow `drives/`.
 
 ## Cache and sidecars
 

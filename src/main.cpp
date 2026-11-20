@@ -39,6 +39,7 @@
 #include "gui/render/render.h"
 #include "misc/cross.h"
 #include "misc/home_folders.h"
+#include "misc/log_signals.h"
 #include "shell/command_line.h"
 #include "shell/shell.h"
 #include "utils/checks.h"
@@ -360,10 +361,8 @@ static void init_logger(const CommandLineArguments& args, int argc, char* argv[]
 		loguru::g_stderr_verbosity = loguru::Verbosity_WARNING;
 	}
 
-	// Don't use loguru's crash handler for SIGTERM, just let SDL handle it
-	// to perform a clean shutdown.
 	loguru::Options options = {};
-	options.signal_options.sigterm = false;
+	options.signal_options  = LogSignals::Options();
 	loguru::init(argc, argv, options);
 }
 

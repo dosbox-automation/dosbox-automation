@@ -508,6 +508,13 @@ public:
 		std::function<int64_t()> now = {}; // unix seconds; empty: the
 		                                   // system clock
 	};
+	// What MOUNT -freesize or -size sets, as for a directory mount.
+	struct MountGeometry {
+		uint16_t bytes_sector   = 512;
+		uint8_t sectors_cluster = 32;
+		uint16_t total_clusters = 0;
+		uint16_t free_clusters  = 0;
+	};
 	struct Options {
 		// D14: archive_memory_limit, below which a member is inflated
 		// into memory on open; and what the drive keeps of those.
@@ -526,6 +533,9 @@ public:
 		// The archive MOUNT was given when it entered a house archive's
 		// inner one by itself (UTF-8); empty otherwise.
 		std::string entered_from = {};
+		// Reported by the drive and by a union over it in place of
+		// their own numbers.
+		std::optional<MountGeometry> geometry = {};
 	};
 	struct CreateResult {
 		enum class Failure {
@@ -616,6 +626,7 @@ public:
 	// The archive with the chain to the drive's level, as MOUNT names it.
 	const std::string& SourcePath() const;
 	const std::string& EnteredFrom() const;
+	const std::optional<MountGeometry>& Geometry() const;
 	int64_t RetainedMemoryBytes() const;
 
 private:

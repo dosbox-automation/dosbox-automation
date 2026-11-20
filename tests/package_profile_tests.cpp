@@ -92,13 +92,16 @@ TEST(PackageProfile, PatternsMatchOneComponentIgnoringCase)
 	EXPECT_TRUE(PatternMatches("*", "anything"));
 }
 
-TEST(PackageProfile, TheDotDotScopeRule)
+TEST(PackageProfile, APathStaysInsideTheArchiveOrFolder)
 {
 	EXPECT_TRUE(PathAllowed("."));
 	EXPECT_TRUE(PathAllowed("_DOSBOX"));
 	EXPECT_TRUE(PathAllowed("*/DOSBOX"));
-	EXPECT_TRUE(PathAllowed("../game*"));
-	EXPECT_TRUE(PathAllowed("..\\game*"));
+	EXPECT_TRUE(PathAllowed("a/b/c"));
+	EXPECT_FALSE(PathAllowed("../game*"));
+	EXPECT_FALSE(PathAllowed("..\\game*"));
+	EXPECT_FALSE(PathAllowed("../../game"));
+	EXPECT_FALSE(PathAllowed("a/../b"));
 	EXPECT_FALSE(PathAllowed(".."));
 	EXPECT_FALSE(PathAllowed("../*"));
 	EXPECT_FALSE(PathAllowed("../?*"));
@@ -207,13 +210,30 @@ TEST(PackageProfile, AWildcardPathGivesOneGamePerFolder)
 	EXPECT_EQ(m->games[1].folder, "PQ2/DOSBOX");
 }
 
-TEST(PackageProfile, AParentPathIsLeftToTheMount)
+TEST(PackageProfile, AParentPathFindsNothing)
 {
-	// `..` reaches outside the mount; the archive's own entries cannot
-	// answer it, not even a hostile list that names `..`.
+	// Not even in a hostile list that names `..` itself.
 	const auto entries = Entries({"game1/dosbox.conf", "../game1/dosbox.conf"});
 	EXPECT_FALSE(FindPackage({Make("up", {"../game*"}, {"dosbox.conf"})},
 	                         entries));
+}
+
+TEST(PackageProfile, AProfileWithAParentPathIsSkippedWithANote)
+{
+	const auto file = ParseProfileFile(
+	        "[[beside]]\n"
+	        "dosconfig_paths = ['../game*']\n"
+	        "dosconfig_file = ['dosbox.conf']\n"
+	        "\n"
+	        "[[inside]]\n"
+	        "dosconfig_paths = ['game*']\n"
+	        "dosconfig_file = ['dosbox.conf']\n",
+	        "user");
+	ASSERT_EQ(file.profiles.size(), 1u);
+	EXPECT_EQ(file.profiles[0].name, "inside");
+	ASSERT_EQ(file.notes.size(), 1u);
+	EXPECT_TRUE(AnyNoteHas(file.notes, "beside"));
+	EXPECT_TRUE(AnyNoteHas(file.notes, "'../game*' is not allowed"));
 }
 
 TEST(PackageProfile, AProfilesFileIsReadAndBrokenProfilesAreSkipped)

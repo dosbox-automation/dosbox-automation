@@ -70,13 +70,30 @@ def test_run_name_without_a_package_c_mount_mounts_the_archive(tmp_path):
     assert sidecar_files(tmp_path) == ["DONE.TXT"]
 
 
-def test_a_package_that_mounts_no_drive_keeps_the_generated_mount(tmp_path):
+@pytest.mark.parametrize("lines", [b"c:\r\ncall OTHER.BAT\r\nexit\r\n",
+                                   b"call OTHER.BAT\r\nexit\r\n"])
+def test_lines_without_a_mount_find_the_archive_on_c(tmp_path, lines):
+    """The archive is C: before the package's own lines run, and nothing is
+    started after them: GAME.BAT, the one program beside them, stays unrun."""
     zip_path = build_program_zip(tmp_path / "game.zip", {
-        "dosbox.conf": b"[cpu]\r\ncputype = 386\r\n[autoexec]\r\necho hi\r\n",
+        "dosbox.conf": b"[cpu]\r\ncputype = 386\r\n[autoexec]\r\n" + lines,
+        "GAME.BAT": DONE_BAT,
+        "OTHER.BAT": PACKAGE_BAT,
+    })
+    assert run_to_exit(tmp_path, [str(zip_path)]) == 0
+    assert sidecar_files(tmp_path) == ["PKG.TXT"]
+
+
+def test_freesize_on_an_archive_mount_is_what_dir_reports(tmp_path):
+    """As on a directory mount: 10 MB, whatever the disk under the sidecar has."""
+    zip_path = build_program_zip(tmp_path / "game.zip", {
+        "dosbox.conf": (b"[autoexec]\r\nmount c . -freesize 10\r\nc:\r\n"
+                        b"dir > FREE.TXT\r\nexit\r\n"),
         "GAME.BAT": DONE_BAT,
     })
     assert run_to_exit(tmp_path, [str(zip_path)]) == 0
-    assert sidecar_files(tmp_path) == ["DONE.TXT"]
+    assert sidecar_files(tmp_path) == ["FREE.TXT"]
+    assert "10,485,760 bytes free" in saved(tmp_path, "FREE.TXT")
 
 
 def test_set_on_the_command_line_turns_the_package_conf_off(tmp_path):
@@ -229,3 +246,50 @@ def test_a_start_only_setting_from_a_mount_after_start_keeps_its_value(tmp_path)
     assert run_to_exit(tmp_path, ["-conf", str(conf)]) == 0
     machine = saved(tmp_path, "M.TXT")
     assert "cga" not in machine and machine.strip(), machine
+
+
+# DOSBox Staging's automount notation: drives/<x> of the package is drive X:,
+# mounted before its [autoexec], whatever else lies at the root.
+DRIVES_CONF = b"[autoexec]\r\nc:\r\ncall GAME.BAT\r\nexit\r\n"
+
+
+def build_drives_package(tmp_path: Path, files: dict[str, bytes]) -> Path:
+    return build_program_zip(tmp_path / "game.zip", {
+        "dosbox.conf": DRIVES_CONF,
+        "Extras/manual.txt": b"manual\r\n",
+        **files,
+    })
+
+
+def test_a_drives_folder_is_its_drive_before_the_autoexec(tmp_path):
+    zip_path = build_drives_package(tmp_path, {"drives/c/GAME.BAT": DONE_BAT})
+    assert run_to_exit(tmp_path, [str(zip_path)]) == 0
+    assert sidecar_files(tmp_path) == ["DONE.TXT"]
+
+
+def test_every_drives_folder_gets_its_letter(tmp_path):
+    zip_path = build_drives_package(tmp_path, {
+        "drives/c/GAME.BAT": b"@ECHO OFF\r\nCOPY D:\\DATA.TXT C:\\GOT.TXT\r\n",
+        "drives/d/DATA.TXT": b"from d\r\n",
+    })
+    assert run_to_exit(tmp_path, [str(zip_path)]) == 0
+    assert sidecar_files(tmp_path) == ["GOT.TXT"]
+    assert "from d" in saved(tmp_path, "GOT.TXT")
+
+
+def test_run_name_starts_the_program_on_the_drives_c(tmp_path):
+    zip_path = build_drives_package(tmp_path, {
+        "drives/c/GAME.BAT": DONE_BAT,
+        "drives/c/OTHER.BAT": PACKAGE_BAT,
+    })
+    assert run_to_exit(tmp_path, ["--run", "OTHER.BAT", str(zip_path)]) == 0
+    assert sidecar_files(tmp_path) == ["PKG.TXT"]
+
+
+def test_the_drive_conf_beside_the_folder_sets_its_label(tmp_path):
+    zip_path = build_drives_package(tmp_path, {
+        "drives/c.conf": b"[drive]\r\nlabel = KQFOUR\r\n",
+        "drives/c/GAME.BAT": b"@ECHO OFF\r\nDIR C:\\ > C:\\DIR.TXT\r\n",
+    })
+    assert run_to_exit(tmp_path, [str(zip_path)]) == 0
+    assert "KQFOUR" in saved(tmp_path, "DIR.TXT")

@@ -2763,7 +2763,8 @@ const char* const MOUNT::HelpLongText =
         "Directory mount parameters:\n"
         "  -freesize [color=white]SIZE[reset]  size (in KB for floppies, in MB for hard disks); sets the\n"
         "                  amount of free space available on the drive (~250 MB by\n"
-        "                  default for HDD directory mounts)\n"
+        "                  default for HDD directory mounts); on an archive mount it\n"
+        "                  takes the place of the free space under the sidecar\n"
         "  -t [color=light-cyan]overlay[reset]      mounts the directory as an overlay on top of an existing drive\n"
         "\n"
         "Image parameters:\n"
@@ -2930,8 +2931,9 @@ void MOUNT::AddMessages()
 	        "%s\n"
 	        "cannot be read in place: unpacking it into the archive cache.\n");
 	MSG_Add("PROGRAM_MOUNT_ARCHIVE_DRIVES_LAYOUT",
-	        "This archive holds a drives/ folder, DOSBox Staging's automount layout, which\n"
-	        "is not supported. Mount its drives with MOUNT lines, or with -root drives/c.\n");
+	        "This archive holds a drives/ folder, DOSBox Staging's automount layout. MOUNT\n"
+	        "follows it only when the archive starts from the command line. Mount its drives\n"
+	        "with MOUNT lines, or with -root drives/c.\n");
 	MSG_Add("PROGRAM_MOUNT_ARCHIVE_ROOT_USED",
 	        "Using %s as the root of the archive.\n");
 	MSG_Add("PROGRAM_MOUNT_ARCHIVE_ENTERED",

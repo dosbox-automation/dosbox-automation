@@ -99,6 +99,8 @@ public:
 	bool package_mounts_letterless = false;
 	// Its [autoexec] is empty or ends with C:.
 	bool package_ends_at_prompt = false;
+	// MOUNT lines for its drives/<x> folders, before its [autoexec].
+	std::vector<std::string> package_drive_lines            = {};
 	std::vector<std_fs::path> loaded_config_paths_canonical = {};
 	// The last -conf file or local dosbox.conf, never the primary conf: the
 	// mount policy's anchor (ada-fl3c).

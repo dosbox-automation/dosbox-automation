@@ -789,3 +789,67 @@ TEST_F(PackageStartTest, ARelativeArchiveArgumentIsMadeAbsolute)
 	ASSERT_TRUE(package);
 	EXPECT_EQ(package->path, zip.string());
 }
+
+// DOSBox Staging's automount notation in a game package (ada-4q30).
+TEST_F(PackageStartTest, ADrivesFolderGivesItsMountLines)
+{
+	const auto zip     = Zip("kq4.zip",
+	                         {
+                                     {       "dosbox.conf", "[autoexec]\r\nc:\r\nsciv\r\n"},
+                                     {"Extras/answers.jpg",                          "jpg"},
+                                     {     "drives/c.conf",    "[drive]\nlabel = KQFOUR\n"},
+                                     { "drives/c/SCIV.EXE",                           "MZ"},
+        });
+	const auto package = PackageStart::ReadPackage(zip, Default());
+	ASSERT_TRUE(package);
+	const std::vector<std::string> expected = {
+	        "@Z:\\MOUNT.COM C \"" + zip.string() +
+	        "\" -root drives/c -label KQFOUR >NUL"};
+	EXPECT_EQ(package->drives.lines, expected);
+	EXPECT_TRUE(package->drives.mounts_c);
+}
+
+TEST_F(PackageStartTest, AGameFolderGivesNoDriveFolderLines)
+{
+	const auto game = tmp / "kq4";
+	WriteFile(game / "dosbox.conf", "[autoexec]\nc:\nsciv\n");
+	WriteFile(game / "drives" / "c" / "SCIV.EXE", "MZ");
+	const auto package = PackageStart::ReadPackage(game, Default());
+	ASSERT_TRUE(package);
+	EXPECT_TRUE(package->drives.lines.empty());
+}
+
+TEST_F(PackageStartTest, DriveFolderLinesMakeThePackageMountItsDrives)
+{
+	for (const auto mounts_only : {false, true}) {
+		control->package_drive_lines.clear();
+		control->package_mounts_drive = false;
+		control->package_mounts_c     = false;
+		PackageStart::Package package = {};
+		package.path                  = "/g/kq4.zip";
+		package.base_dir              = tmp;
+		package.drives.lines          = {
+                        "@Z:\\MOUNT.COM C \"/g/kq4.zip\" -root drives/c >NUL"};
+		package.drives.mounts_c = true;
+		package.confs.push_back(
+		        {"/g/kq4.zip/dosbox.conf", "[autoexec]\nc:\nsciv\n", "", {}});
+		PackageStart::LoadPackage(*control, package, mounts_only);
+		EXPECT_EQ(control->package_drive_lines, package.drives.lines)
+		        << mounts_only;
+		EXPECT_TRUE(control->package_mounts_drive) << mounts_only;
+		EXPECT_TRUE(control->package_mounts_c) << mounts_only;
+	}
+}
+
+TEST_F(PackageStartTest, ADriveFolderMovedOffCLeavesCToThePackage)
+{
+	PackageStart::Package package = {};
+	package.path                  = "/g/kq4.zip";
+	package.base_dir              = tmp;
+	package.drives.lines = {"@Z:\\MOUNT.COM E \"/g/kq4.zip\" -root drives/c >NUL"};
+	package.confs.push_back(
+	        {"/g/kq4.zip/dosbox.conf", "[autoexec]\ne:\n", "", {}});
+	PackageStart::LoadPackage(*control, package);
+	EXPECT_TRUE(control->package_mounts_drive);
+	EXPECT_FALSE(control->package_mounts_c);
+}

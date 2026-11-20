@@ -783,6 +783,13 @@ bool ArchiveDrive::Rename(const char* /*oldname*/, const char* /*newname*/)
 bool ArchiveDrive::AllocationInfo(uint16_t* bytes_sector, uint8_t* sectors_cluster,
                                   uint16_t* total_clusters, uint16_t* free_clusters)
 {
+	if (const auto& set = impl->options.geometry) {
+		*bytes_sector    = set->bytes_sector;
+		*sectors_cluster = set->sectors_cluster;
+		*total_clusters  = set->total_clusters;
+		*free_clusters   = set->free_clusters;
+		return true;
+	}
 	*bytes_sector    = impl->allocation.bytes_sector;
 	*sectors_cluster = impl->allocation.sectors_cluster;
 	*total_clusters  = impl->allocation.total_clusters;
@@ -892,6 +899,11 @@ const std::string& ArchiveDrive::SourcePath() const
 const std::string& ArchiveDrive::EnteredFrom() const
 {
 	return impl->options.entered_from;
+}
+
+const std::optional<ArchiveDrive::MountGeometry>& ArchiveDrive::Geometry() const
+{
+	return impl->options.geometry;
 }
 
 int64_t ArchiveDrive::RetainedMemoryBytes() const

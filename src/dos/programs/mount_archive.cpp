@@ -741,6 +741,13 @@ bool MOUNT::MountArchive(MountParameters& params)
 	if (members.empty() && !house_member.empty()) {
 		drive_options.entered_from = PathToUtf8(resolved);
 	}
+	if (!params.freesize_arg.empty() || !params.size_arg.empty()) {
+		drive_options.geometry = ArchiveDrive::MountGeometry{
+		        params.sizes[0],
+		        static_cast<uint8_t>(params.sizes[1]),
+		        params.sizes[2],
+		        params.sizes[3]};
+	}
 	drive_options.reconnect = ArchiveDrive::ReconnectSpec{};
 	drive_options.reconnect->reopen =
 	        [resolved, limits, options, settings, members, house_member](

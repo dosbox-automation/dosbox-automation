@@ -953,6 +953,13 @@ UnionDrive::Allocation UnionDrive::AllocationForFreeBytes(const uintmax_t free_b
 bool UnionDrive::AllocationInfo(uint16_t* bytes_sector, uint8_t* sectors_cluster,
                                 uint16_t* total_clusters, uint16_t* free_clusters)
 {
+	if (const auto& set = impl->lower->Geometry()) {
+		*bytes_sector    = set->bytes_sector;
+		*sectors_cluster = set->sectors_cluster;
+		*total_clusters  = set->total_clusters;
+		*free_clusters   = set->free_clusters;
+		return true;
+	}
 	std::error_code ec = {};
 	const auto space   = std::filesystem::space(impl->sidecar_dir, ec);
 	const auto a       = AllocationForFreeBytes(ec ? 0 : space.available);

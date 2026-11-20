@@ -71,7 +71,7 @@ protected:
 	}
 	// A fresh union over the same archive and sidecar: what a remount does.
 	// MOUNT seeds the record's identity (Task 4); here it is a fixed one.
-	bool Mount()
+	bool Mount(const ArchiveDrive::Options& options = {})
 	{
 		Drives.at(25) = nullptr;
 		union_drive.reset();
@@ -85,7 +85,7 @@ protected:
 		                                  "GAME",
 		                                  "DOOM",
 		                                  archive.string(),
-		                                  ArchiveDrive::Options{});
+		                                  options);
 		EXPECT_TRUE(lower.drive) << lower.error;
 		if (!lower.drive) {
 			return false;
@@ -262,6 +262,34 @@ TEST_F(UnionDriveTest, ReportsTheFreeSpaceOfTheDiskUnderTheSidecar)
 	// Other processes write to the same disk; 64 clusters is 1 MiB.
 	EXPECT_NEAR(fc, static_cast<double>(expected_free), 64);
 	EXPECT_GE(tc, fc);
+}
+
+// MOUNT -freesize on an archive: 123 clusters is nowhere near the test disk.
+TEST_F(UnionDriveTest, AMountGeometryTakesThePlaceOfTheDiskUnderTheSidecar)
+{
+	ArchiveDrive::Options options = {};
+	options.geometry = ArchiveDrive::MountGeometry{512, 32, 32765, 123};
+	ASSERT_TRUE(Mount(options));
+
+	uint16_t bs = 0, tc = 0, fc = 0;
+	uint8_t sc = 0;
+	ASSERT_TRUE(union_drive->AllocationInfo(&bs, &sc, &tc, &fc));
+	EXPECT_EQ(bs, 512);
+	EXPECT_EQ(sc, 32);
+	EXPECT_EQ(tc, 32765);
+	EXPECT_EQ(fc, 123);
+
+	// What a program asking DOS for drive Z: gets.
+	bs = tc = fc = 0;
+	sc           = 0;
+	ASSERT_TRUE(DOS_GetFreeDiskSpace(26, &bs, &sc, &tc, &fc));
+	EXPECT_EQ(fc, 123);
+	EXPECT_EQ(tc, 32765);
+
+	// A write to the sidecar does not move a number the user set.
+	ASSERT_TRUE(WriteDos("Z:\\NEW.TXT", std::string(40000, 'x'), true));
+	ASSERT_TRUE(union_drive->AllocationInfo(&bs, &sc, &tc, &fc));
+	EXPECT_EQ(fc, 123);
 }
 
 TEST_F(UnionDriveTest, AVanishedSidecarHasNothingFree)

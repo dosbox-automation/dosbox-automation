@@ -7,6 +7,7 @@
 #include "config/host_only.h"
 #include "dos/archive/archive_source.h"
 #include "dos/archive/package_profile.h"
+#include "shell/autoexec_archive.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -50,6 +51,7 @@ struct Package {
 	std::filesystem::path base_dir           = {};
 	std::vector<ArchiveMount::Entry> entries = {};
 	std::vector<Conf> confs                  = {};
+	AutoexecArchive::DriveFolders drives     = {};
 };
 
 struct Source {

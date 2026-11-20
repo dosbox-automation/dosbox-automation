@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -17,6 +18,10 @@
 #include <sstream>
 #include <thread>
 #include <tuple>
+
+#if defined(__ELF__)
+#include <unistd.h>
+#endif
 
 #include "archive_fixtures.h"
 #include "dos/archive/archive_activity.h"
@@ -663,6 +668,49 @@ TEST_F(ArchiveHelperClientTest, CloseQuitsTheHelperWithinTwoSeconds)
 	client.reset();
 	EXPECT_EQ(ArchiveHelperClient::LiveHelpers(), 0);
 }
+
+#if defined(__ELF__)
+namespace {
+
+std::unique_ptr<ArchiveHelperClient>& ClientAliveAtExit()
+{
+	static auto* holder = new std::unique_ptr<ArchiveHelperClient>();
+	return *holder;
+}
+
+// .fini_array runs after every static destructor of the process.
+__attribute__((destructor)) void CountHelpersAfterStaticDestruction()
+{
+	if (!ClientAliveAtExit()) {
+		return;
+	}
+	const auto live_before = ArchiveHelperClient::LiveHelpers();
+	ClientAliveAtExit().reset();
+	const auto live_after = ArchiveHelperClient::LiveHelpers();
+	_exit(live_before == 1 && live_after == 0 ? 0 : 3);
+}
+
+} // namespace
+
+// The drive table is a static of another unit; it releases its archive
+// drives, and their clients, while the process exits.
+TEST_F(ArchiveHelperClientTest, AClientIsStillRegisteredAfterStaticDestruction)
+{
+	const auto path = Built("exit.zip",
+	                        Kind::ZipStored,
+	                        {
+	                                {"a.txt", "a"}
+        });
+	EXPECT_EXIT(
+	        {
+		        alarm(30);
+		        ClientAliveAtExit() = OpenOk(path);
+		        std::exit(ClientAliveAtExit() ? 0 : 4);
+	        },
+	        testing::ExitedWithCode(0),
+	        "");
+}
+#endif
 
 TEST_F(ArchiveHelperClientTest, TheMemoryCapKillsABigAllocation)
 {

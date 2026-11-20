@@ -67,8 +67,7 @@ const Profile& BuiltInDefault();
 bool IsValidName(std::string_view name);
 // A file name pattern without any path part.
 bool IsPlainFileName(std::string_view name);
-// Relative, no `..` after the first segments, and the segment after them
-// carries at least one character that is not a wildcard.
+// Relative, inside the archive or folder: no `..`, no drive, no empty segment.
 bool PathAllowed(std::string_view path);
 // `*` and `?` over one path component, ASCII case folded.
 bool PatternMatches(std::string_view pattern, std::string_view name);
