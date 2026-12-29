@@ -55,73 +55,81 @@ webserver an attack surface by design. The short version:
   refused. Request bodies are capped.
 - Every MOUNT, BOOT, and drive-swap path is validated before a drive is
   constructed: paths must resolve, symlink components are rejected, system
-  directories are blocked, and disk images must pass structural validation.
-  A path the guest names through a mounted drive (MOUNT, SUBST, BOOT) is
-  mapped to the host file the drive holds and judged as that file.
-  The files a CD image names itself, a cue sheet's FILE lines and an
-  mds's mdf, must sit directly beside the image: a name with a directory
-  or drive in it counts only by its last component, matched without
-  regard to case in the image's own directory, and links, dot-named
-  files and device names are refused.
-  The blocked directories come from one table with a row per host OS
-  (Linux, Windows, macOS, FreeBSD, NetBSD, OpenBSD, DragonFly), checked
-  against the canonical path. On the Unix rows a mount is refused when
-  it sits inside a blocked directory and also when it contains one, so a
-  parent such as `/private` on macOS cannot be mounted to reach the
-  named system directories below it; on Windows only the directory, its
-  subtree and every drive root are refused, because that list carries
-  the user's own temp directory. The bare root is refused everywhere.
-  `/opt` is blocked on every Unix build with `/opt/games` left open, and
-  `/var/home` (Linux) and `/usr/home` (FreeBSD, DragonFly) stay open on
-  every build under those spellings, for the installs where `/home` is a
-  symlink into them; a path that goes through the `/home` symlink is
-  refused as a symlink component, as any symlinked path is. The table is
-  tested on every host, so a Linux build checks the macOS and BSD rows
-  too. All of this
-  is from 0.86.0; earlier releases apply the 17-entry Linux list to
-  every non-Windows build, without `/opt` and without the parent rule.
-  With the webserver enabled, directory mounts, API disk swaps, and the
-  image mounts of MOUNT and BOOT are all whitelist-restricted, including
-  when they are typed in the guest shell or run from autoexec, and a
-  one-way mount lock can freeze the mount configuration until restart.
-  The directory holding the last -conf file (without one, a dosbox.conf in
-  the start folder) counts as an allowed root for all of them, so a recipe
-  can reach the files sitting next to it; the primary config's folder never
-  does, nor a folder at, inside or above the engine's own config, data and
-  cache folders or its token folder, nor in a portable layout the program
-  folder or one above it. Those folders are never mounted while the
-  whitelist applies,
-  apart from the drives folder the engine mounts Y: from (the config folder
-  only outside a portable layout, where it is the program folder), and
-  CONFIG inside DOS writes no host files then (-wc, -wcd and -wl are
-  refused). The archive cache and saves folders count as engine folders
-  wherever archive_cache_path and archive_sidecar_path put them, and the
-  `lib` folder beside the executable, every folder plugins load from and
-  the resource folder
-  the webserver serves its pages from count with them (the drives folder
-  Y: comes from excepted). A drive leaves out the engine folders, the
-  token folder, the primary config, the engine's executables, the scripts
-  the packages ship (the tarball's launcher, dosboxctl, cheat-workbench)
-  and the libraries (.dll, .so, .dylib) in the program folder; games
-  beside the engine stay open. DOS does not list them and cannot open, create, rename
-  or delete anything in them, nor rename a folder above them; a link
-  inside the drive or an overlay does not lead there either, a link to a
-  missing file neither. Only an engine folder the drive itself was mounted
-  from stays open to that drive (from 0.86.0; before, a mount_allowed_bases
-  entry above those folders showed them, and a link led anywhere). An overlay
-  (`MOUNT -t overlay`) reads and writes past what its base drive leaves
-  out, so an overlay folder that holds or lies in any of them is refused,
-  with the webserver on or off (from 0.86.0). MAKEIMG creates its image
-  only where an image could be mounted from: while the whitelist applies,
-  beside the -conf file, under mount_allowed_image_roots or, with `-d`, in
-  the drive's own folder; never in those folders or through a link, with
-  the webserver on or off. It replaces only a disk image and never the
-  archive or image the engine was started with, names no host path once
-  the mounts are locked, and `-d` refuses an overlay drive (from 0.86.0;
-  before, MAKEIMG wrote wherever its path pointed). So the guest
-  can neither read the token file nor rewrite the primary config. Beyond
-  that anchor, whitelists are read from the primary config only, so a
-  bundled game config cannot widen them.
+  directories are blocked, and disk images must pass structural
+  validation. A path the guest names through a mounted drive (MOUNT,
+  SUBST, BOOT) is mapped to the host file the drive holds and judged as
+  that file. The files a CD image names itself, a cue sheet's FILE lines
+  and an mds's mdf, must sit directly beside the image: a name with a
+  directory or drive in it counts only by its last component, matched
+  without regard to case in the image's own directory, and links,
+  dot-named files and device names are refused. The blocked directories
+  come from one table with a row per host OS (Linux, Windows, macOS,
+  FreeBSD, NetBSD, OpenBSD, DragonFly), checked against the canonical
+  path. On the Unix rows a mount is refused when it sits inside a blocked
+  directory and also when it contains one, so a parent such as `/private`
+  on macOS cannot be mounted to reach the named system directories below
+  it; on Windows only the directory, its subtree and every drive root are
+  refused, because that list carries the user's own temp directory. The
+  bare root is refused everywhere. `/opt` is blocked on every Unix build
+  with `/opt/games` left open, and `/var/home` (Linux) and `/usr/home`
+  (FreeBSD, DragonFly) stay open on every build under those spellings, for
+  the installs where `/home` is a symlink into them; a path that goes
+  through the `/home` symlink is refused as a symlink component, as any
+  symlinked path is. The table is tested on every host, so a Linux build
+  checks the macOS and BSD rows too. All of this is from 0.86.0; earlier
+  releases apply the 17-entry Linux list to every non-Windows build,
+  without `/opt` and without the parent rule. With the webserver enabled,
+  directory mounts, API disk swaps, and the image mounts of MOUNT and BOOT
+  are all whitelist-restricted, including when they are typed in the guest
+  shell or run from autoexec, and a one-way mount lock can freeze the
+  mount configuration until restart. The directory holding the last -conf
+  file (without one, a dosbox.conf in the start folder) counts as an
+  allowed root for all of them, so a recipe can reach the files sitting
+  next to it; the primary config's folder never does, nor a folder at,
+  inside or above the engine's own config, data and cache folders or its
+  token folder, nor in a portable layout the program folder or one above
+  it. Those folders are never mounted while the whitelist applies, apart
+  from the drives folder the engine mounts Y: from (the config folder only
+  outside a portable layout, where it is the program folder), and CONFIG
+  inside DOS writes no host files then (-wc, -wcd and -wl are refused).
+  The archive cache and saves folders count as engine folders wherever
+  archive_cache_path and archive_sidecar_path put them, and the `lib`
+  folder beside the executable, every folder plugins load from and the
+  resource folder the webserver serves its pages from count with them,
+  apart from the drives folder that Y: is mounted from. A drive leaves out
+  the engine folders, the token folder, the primary config, the engine's
+  executables, the scripts the packages ship (the tarball's launcher,
+  dosboxctl, cheat-workbench) and the libraries (.dll, .so, .dylib) in the
+  program folder; games beside the engine stay open. DOS does not list
+  them and cannot open, create, rename or delete anything in them, nor
+  rename a folder above them; a link inside the drive or an overlay does
+  not lead there either, a link to a missing file neither. Only an engine
+  folder the drive itself was mounted from stays open to that drive (from
+  0.86.0; before, a mount_allowed_bases entry above those folders showed
+  them, and a link led anywhere). An overlay (`MOUNT -t overlay`) reads
+  and writes past what its base drive leaves out, so an overlay folder
+  that holds or lies in any of them is refused, with the webserver on or
+  off (from 0.86.0). MAKEIMG creates its image only where an image could
+  be mounted from: while the whitelist applies, beside the -conf file, in
+  the game folder given on the command line, under
+  mount_allowed_image_roots or, with `-d`, in the drive's own folder. It
+  never writes into the engine's own folders, over anything a drive leaves
+  out, or through a link, with the webserver on or off. It replaces only a
+  disk image and never the zip, rar, 7z or tar archive the engine was
+  started with (unless a `-c` command kept it from being the package),
+  names no host path once the mounts are locked, and `-d` refuses an
+  overlay drive (from 0.86.0; before, MAKEIMG wrote wherever its path
+  pointed). So the guest can neither read the token file nor rewrite the
+  primary config. A game folder, or a zip, rar, 7z or tar archive, given
+  on the command line is an allowed root as well; an archive is a root for
+  its own file only. An ISO image or cue sheet, an ISZ or a compressed CD
+  image on the command line is passed over in this, and any other CD image
+  counts as another file. An archive counts when no other file and no `-c`
+  command stand before it; a folder counts when the command line holds no
+  archive, no other file and no `-c` command, and when several folders are
+  given, the last one counts. A disk or CD image named on the command line
+  is never a root. Beyond those, whitelists are read from the primary
+  config only, so a bundled game config cannot widen them.
 - Archive mounts (zip, RAR, 7z, tar) go through the same path validation
   as disk images, then a structure check on the file's own bytes, and the
   archive is read by a separate helper process that links the reader
@@ -219,44 +227,45 @@ webserver an attack surface by design. The short version:
   later loads its configuration the same way, with the `-conf` files and
   `--set` still winning; settings that only apply at start keep their
   value. A bare `MOUNT -run` runs its whole `[autoexec]`; without `-run`,
-  or with `-run NAME`, only its MOUNT lines run, and NAME after them.
-  It cannot set the host-only settings (below): a downloaded game cannot
+  or with `-run NAME`, only its MOUNT lines run, and NAME after them. It
+  cannot set the host-only settings (below): a downloaded game cannot
   switch on the REST API, change its address or hide its indicator, and
-  the mount roots (`mount_allowed_bases`, `mount_allowed_image_roots`)
-  are read from the primary configuration only. A relative MOUNT path in
-  its `[autoexec]` stays inside the archive or the game folder; one that
+  the mount roots (`mount_allowed_bases`, `mount_allowed_image_roots`) are
+  read from the primary configuration only. A relative MOUNT path in its
+  `[autoexec]` stays inside the archive or the game folder; one that
   climbs above it is left out, and an absolute host path goes through the
   mount policy as from any configuration. A game folder's configuration
   that already loaded as the local `dosbox.conf`, or that also comes as a
-  `-conf` file, loads once.
-  A `drives/` folder at the package's root becomes one generated MOUNT
-  line per drive letter in AUTOEXEC.BAT, before the `[autoexec]`. The
-  member names on those lines come from the archive, and so do the label
-  and PATH of a `drives/x.conf`. A name or PATH that holds a quote, `%`,
-  `<`, `>`, `|` or a control character is left out with a note, and so is
-  one that turns into such a character only in DOS: AUTOEXEC.BAT reaches
-  DOS converted to the code page, and a character the code page lacks
-  falls back to ASCII (a typographic quote becomes `"`, U+203A becomes
-  `>`). The check runs on that fallback form, which covers every code page
-  KEYB can switch to later. A label takes only letters, digits, `_` and
-  `-`, and never begins with `-`. A line longer than the 4095 bytes a
-  batch line holds is not written; of a floppy set, the images that fit
-  are kept in order and the rest are left out with a note.
+  `-conf` file, loads once. A `drives/` folder at the root of an archive
+  started from the command line, with its package configuration loaded,
+  becomes one generated MOUNT line per drive letter in AUTOEXEC.BAT,
+  before the `[autoexec]`. The member names on those lines come from the
+  archive, and so do the label and PATH of a `drives/x.conf`. A member
+  name that holds a quote or a control character is left out with a note,
+  while a `%` in it is doubled. A PATH that holds a quote, a `%` other
+  than `%path%`, `<`, `>`, `|` or a control character is left out as well;
+  either is left out too when it turns into such a character only in DOS:
+  AUTOEXEC.BAT reaches DOS converted to the code page, and a character the
+  code page lacks falls back to ASCII (a typographic quote becomes `"`,
+  U+203A becomes `>`). The check runs on that fallback form, which covers
+  every code page KEYB can switch to later. A label takes only letters,
+  digits, `_` and `-`, and never begins with `-`. A line longer than the
+  4095 bytes a batch line holds is not written; of a floppy set, the
+  images that fit are kept in order and the rest are left out with a note.
   Its other network settings take effect as from any configuration, since
   multiplayer games need them. With `ne2000 = on` the DOS side reaches the
   network; the host's loopback services, the REST API among them, stay out
   of its reach unless `host_loopback = on` (off by default). A modem or
   null-modem line that dials out does not connect to a loopback address
-  either without it. IPX with `IPXNET` listens on or connects to the
-  ports it names.
-  A package configuration larger than 1 MiB is not read, and the archive
-  or folder starts as one without a package configuration (a `dosbox.conf`
-  in the working folder still loads as the local configuration).
-  `package_conf = off` (formerly `archive_package_conf`) in the primary or
-  local configuration or with `--set` turns package configurations off;
-  the archive settings the package is read with (`archive_sequential`,
-  `archive_cache_path`, the archive limits) come from the same three
-  places.
+  either without it. IPX with `IPXNET` listens on or connects to the ports
+  it names. A package configuration larger than 1 MiB is not read, and the
+  archive or folder starts as one without a package configuration (a
+  `dosbox.conf` in the working folder still loads as the local
+  configuration). `package_conf = off` (formerly `archive_package_conf`)
+  in the primary or local configuration or with `--set` turns package
+  configurations off; the archive settings the package is read with
+  (`archive_sequential`, `archive_cache_path`, the archive limits) come
+  from the same three places.
 - An audio recording started over the API or from Lua lands as a new file in
   the capture directory: a name is taken there, a path must lead into it, and
   an existing file or link is never overwritten (from 0.86.0; before, any
@@ -296,9 +305,13 @@ webserver an attack surface by design. The short version:
 - The dynamic core never holds memory that is writable and executable at
   once. Its code cache is mapped writable only; a block becomes executable
   when its code is compiled and writable again only while it is rewritten.
-  A guest that gets the engine to write into compiled code crashes it
-  instead of running what it wrote. Before 0.86.0 the cache started out
-  writable and executable on Linux and the BSDs, and stayed so on Windows.
+  On macOS the cache is one MAP_JIT mapping, and the compiling thread
+  switches it between writing and executing, so no thread ever has both.
+  That holds on Apple silicon, where macOS has this per-thread switch; for
+  a build on an Intel Mac it is not promised. A guest that gets the engine
+  to write into compiled code crashes it instead of running what it wrote.
+  Before 0.86.0 the cache started out writable and executable on Linux and
+  the BSDs, and stayed so on Windows.
 
 If a security fix changes any of this, this file and the manual page above
 are updated together with the fix.

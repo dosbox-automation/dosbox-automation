@@ -47,7 +47,7 @@ The repository has the setup for Claude Code and Claude Desktop. If you write a 
 
 Download from the [releases page](https://github.com/dosbox-automation/dosbox-automation/releases), unpack, run. Linux ships as a portable tarball and AppImage, Windows as a zip and installer.
 
-With a build from the current sources you can also hand it a game archive directly: `dosbox-automation "Commander Keen 4.zip"` mounts the zip as drive C: and starts the game. See [Games straight from their archives](#games-straight-from-their-archives) below.
+You can also hand it a game archive directly: `dosbox-automation "Commander Keen 4.zip"` mounts the zip as drive C: and starts the game. See [Games straight from their archives](#games-straight-from-their-archives) below.
 
 To drive it from a script or an agent, see [Automate your DOS](#automate-your-dos) below.
 
@@ -55,7 +55,7 @@ The [project manual](https://www.dosbox-automation.org/) has the rest.
 
 ## Platform support
 
-The table applies to 0.85.0 and to builds from the current sources.
+The table was measured with 0.85.0.
 
 | Distribution | Environment | Icon | Decoration |
 |---|---|---|---|
@@ -127,7 +127,7 @@ dosbox-automation runs DOS games with good defaults for graphics and sound. The 
 
 **CRT shaders:** A combination of shaders simulates the look of old CRT monitors. The right shader settings for each graphics mode are picked automatically across CGA, EGA, VGA, SVGA, Tandy, and Hercules, with correct aspect ratios and integer scaling.
 
-**Sharp text with TrueType:** For long sessions in text mode, `ttf_output = true` draws the DOS screen with a scalable TrueType font instead of scaling up the 8x16 bitmap font. The bundled font is VileR's Flexi IBM VGA, which keeps the look of the VGA text mode and covers around 75 DOS code pages; any monospace font with the needed glyphs works too. Programs that load their own screen font keep it, because the output steps aside while the font is changed. FeralChild64 wrote the feature and tells the whole story, with pictures, in [TrueType text output for dosbox-automation](https://feralchild64.github.io/Articles/2026.10.21%20-%20TrueType%20text%20output%20for%20dosbox-automation.html). It is in the current sources and comes with the next release.
+**Sharp text with TrueType:** For long sessions in text mode, `ttf_output = true` draws the DOS screen with a scalable TrueType font instead of scaling up the 8x16 bitmap font. The bundled font is VileR's Flexi IBM VGA, which keeps the look of the VGA text mode and covers around 75 DOS code pages; any monospace font with the needed glyphs works too. Programs that load their own screen font keep it, because the output steps aside while the font is changed. FeralChild64 wrote the feature and tells the whole story, with pictures, in [TrueType text output for dosbox-automation](https://feralchild64.github.io/Articles/2026.10.21%20-%20TrueType%20text%20output%20for%20dosbox-automation.html).
 
 **A DOS that behaves like DOS:** APPEND works as it did on MS-DOS, `/X` and `/PATH` included, so the games and tools of the time that look for their data through it find it. SUBST works too. The Y: drive carries a set of tools on the path: EDIT (Mateusz Viste's MSEDIT), our own VIEW for reading a file of any size as text or hex, down to an 8086 with DOS 2.0, plus FIND, SORT, XCOPY, DELTREE, DEBUG, ZIP and UNZIP.
 
@@ -150,7 +150,7 @@ For the full feature set see the [documentation](https://www.dosbox-automation.o
 
 ## Games straight from their archives
 
-Most DOS games reach you today as a zip file, and the usual routine is to unpack it into a folder, mount the folder, and keep track of which folder belonged to which game. With a build from the current sources you can skip that. dosbox-automation mounts the archive itself and the game runs from it. The archive stays exactly as it is, byte for byte.
+Most DOS games reach you today as a zip file, and the usual routine is to unpack it into a folder, mount the folder, and keep track of which folder belonged to which game. With 0.86.0 you can skip that. dosbox-automation mounts the archive itself and the game runs from it. The archive stays exactly as it is, byte for byte.
 
 ```bash
 dosbox-automation "Commander Keen 4.zip"
@@ -247,7 +247,7 @@ The test suite has over 2700 C++ unit tests and about 500 Python integration tes
 
 ## The Cheat Workbench
 
-The Cheat Workbench is a web page that dosbox-automation serves itself whenever the API is on, and a browser on the same machine connects to it without a token. Every download carries a small launcher that starts the emulator with the API on and a fresh token, and prints the page address, also for a browser on another machine. In the current sources you can open it from inside, too: type `WORKBENCH` at the DOS prompt or press Ctrl+Alt+W.
+The Cheat Workbench is a web page that dosbox-automation serves itself whenever the API is on, and a browser on the same machine connects to it without a token. Every download carries a small launcher that starts the emulator with the API on and a fresh token, and prints the page address, also for a browser on another machine. You can also open it from inside: type `WORKBENCH` at the DOS prompt or press Ctrl+Alt+W (Cmd+Opt+W on macOS).
 
 <p align="center">
   <img src="https://www.dosbox-automation.org/docs-images/manual/workbench-opened.jpg" width="80%" alt="The Cheat Workbench, connected, with Commander Keen 4 running">
