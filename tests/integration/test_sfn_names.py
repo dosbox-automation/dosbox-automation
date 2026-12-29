@@ -10,9 +10,6 @@ that DIR shows valid shortnames and that cd into each one works.
 """
 
 import time
-from pathlib import Path
-
-import pytest
 
 
 def run_script(client, source, timeout=20):

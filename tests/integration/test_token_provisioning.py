@@ -14,6 +14,7 @@ import os
 import secrets
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -244,7 +245,9 @@ def test_second_engine_on_the_same_port_leaves_the_token_file_alone(tmp_path):
 
         second.terminate()
         second.wait(timeout=30)
-        assert "| atexit" in log.read_text(encoding="utf-8", errors="replace"), "no clean exit"
+        # terminate() is TerminateProcess on Windows: no exit code of ours runs
+        if sys.platform != "win32":
+            assert "| atexit" in log.read_text(encoding="utf-8", errors="replace"), "no clean exit"
         assert token_path.read_text(encoding="utf-8") == token
         assert inst.client.status().status_code == 200
     finally:

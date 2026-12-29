@@ -99,8 +99,13 @@ public:
 	bool package_mounts_letterless = false;
 	// Its [autoexec] is empty or ends with C:.
 	bool package_ends_at_prompt = false;
-	// MOUNT lines for its drives/<x> folders, before its [autoexec].
+	// One of its MOUNT lines takes the archive's sidecar.
+	bool package_mounts_archive = false;
+	// MOUNT lines for its drives/<x> folders, before its [autoexec]; the
+	// second form beside a MOUNT of the whole archive, which keeps the sidecar.
 	std::vector<std::string> package_drive_lines            = {};
+	std::vector<std::string> package_drive_lines_beside_archive_mount = {};
+	std::vector<std::string> package_drive_sidecar_notes              = {};
 	std::vector<std_fs::path> loaded_config_paths_canonical = {};
 	// The last -conf file or local dosbox.conf, never the primary conf: the
 	// mount policy's anchor (ada-fl3c).

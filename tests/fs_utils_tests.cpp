@@ -4,6 +4,7 @@
 
 #include "dos/dos.h"
 #include "dos/dos_system.h"
+#include "misc/cross.h"
 #include "misc/support.h"
 #include "utils/fs_utils.h"
 
@@ -12,9 +13,11 @@
 #include <gtest/gtest.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/stat.h>
 
 namespace {
 
@@ -129,6 +132,48 @@ TEST(NativeFile, OpenDirectoryForTimestamp)
 
 	close_native_file(handle);
 }
+
+TEST(HostPathToUtf16, AHostNameInUtf8KeepsItsCharacters)
+{
+	wchar_t out[MAX_PATH] = {};
+	ASSERT_TRUE(host_path_to_utf16("C:\\f\xC3\xBCr\\B.TXT", out));
+	EXPECT_EQ(std::wstring(out), L"C:\\f\u00FCr\\B.TXT");
+}
+
+TEST(HostPathToUtf16, ANameDosMadeUpIsReadInCodePage437)
+{
+	wchar_t out[MAX_PATH] = {};
+	ASSERT_TRUE(host_path_to_utf16("C:\\\x8E.TXT", out));
+	EXPECT_EQ(std::wstring(out), L"C:\\\u00C4.TXT");
+}
+
+TEST(HostPathToUtf16, APathLongerThanTheBufferIsRefused)
+{
+	wchar_t out[8] = {};
+	EXPECT_FALSE(host_path_to_utf16("C:\\f\xC3\xBCr\\LONGNAME.TXT", out));
+	EXPECT_FALSE(host_path_to_utf16("C:\\\x8E\x8E\x8E\x8E\x8E\x8E\x8E\x8E", out));
+}
+
+// A mount base from the host in UTF-8, a name below it made up by DOS.
+TEST(HostPathToUtf16, AMixedPathIsReadOneComponentAtATime)
+{
+	wchar_t out[MAX_PATH] = {};
+	EXPECT_TRUE(host_path_to_utf16("C:\\f\xC3\xBCr\\\x8E.TXT", out));
+	EXPECT_EQ(std::wstring(out), L"C:\\f\u00FCr\\\u00C4.TXT");
+	EXPECT_TRUE(host_path_to_utf16("C:/f\xC3\xBCr/\x8E/f\xC3\xBCr", out));
+	EXPECT_EQ(std::wstring(out), L"C:/f\u00FCr/\u00C4/f\u00FCr");
+}
+
+TEST(HostPathToUtf16, APathThatFillsTheBufferExactlyFits)
+{
+	wchar_t out[8] = {};
+	EXPECT_TRUE(host_path_to_utf16("C:\\A.TX", out));
+	EXPECT_EQ(std::wstring(out), L"C:\\A.TX");
+	EXPECT_TRUE(host_path_to_utf16("C:\\\x8E.TX", out));
+	EXPECT_EQ(std::wstring(out), L"C:\\\u00C4.TX");
+	EXPECT_FALSE(host_path_to_utf16("C:\\AB.TXT", out));
+	EXPECT_FALSE(host_path_to_utf16("C:\\\x8E" "B.TX", out));
+}
 #endif // WIN32
 
 TEST(GetFileNameFromPath, SuccessWithPath)
@@ -150,6 +195,132 @@ TEST(GetFileNameFromPath, FailDueToEmptyPath)
 	const std_fs::path input   = {};
 	const std::string expected = {};
 	EXPECT_EQ(get_file_name_from_path(input), expected);
+}
+
+// The host file layer takes engine text, UTF-8 (ada-f4ta).
+class LocalDriveLayerTest : public ::testing::Test {
+protected:
+	void SetUp() override
+	{
+		dir = TestTempDir::MakeUnique("drive_layer_");
+		ASSERT_FALSE(dir.empty());
+		base = (dir / "").string();
+	}
+	void TearDown() override
+	{
+		std::error_code ec = {};
+		std_fs::remove_all(dir, ec);
+	}
+	std::string At(const std::string& utf8_name) const
+	{
+		return base + utf8_name;
+	}
+	static bool Write(const std::string& path, const char* text)
+	{
+		FILE* file = local_drive_fopen(path, "wb");
+		if (!file) {
+			return false;
+		}
+		const auto ok = fputs(text, file) >= 0;
+		return fclose(file) == 0 && ok;
+	}
+	int EntriesInDir() const
+	{
+		int count = 0;
+		for ([[maybe_unused]] const auto& entry : std_fs::directory_iterator(dir)) {
+			++count;
+		}
+		return count;
+	}
+	bool OnlyFilesInDir() const
+	{
+		for (const auto& entry : std_fs::directory_iterator(dir)) {
+			if (!entry.is_regular_file()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	std_fs::path dir = {};
+	std::string base = {};
+};
+
+TEST_F(LocalDriveLayerTest, StatReadsAFileByItsUtf8Name)
+{
+	std::ofstream(dir / std_fs::path(u8"für.txt"), std::ios::binary) << "abc";
+	const auto status = local_drive_stat(At("f\xC3\xBCr.txt"));
+	ASSERT_TRUE(status);
+	EXPECT_EQ(status->size_bytes, 3);
+	EXPECT_EQ(status->mode & S_IFDIR, 0u);
+	EXPECT_GT(status->mtime, 0);
+}
+
+TEST_F(LocalDriveLayerTest, StatSeesADirectory)
+{
+	std_fs::create_directory(dir / std_fs::path(u8"DÄR"));
+	const auto status = local_drive_stat(At("D\xC3\x84R"));
+	ASSERT_TRUE(status);
+	EXPECT_NE(status->mode & S_IFDIR, 0u);
+
+	for (const auto separator : {'/', CROSS_FILESPLIT}) {
+		const auto with_separator = local_drive_stat(At("D\xC3\x84R") + separator);
+		ASSERT_TRUE(with_separator) << separator;
+		EXPECT_NE(with_separator->mode & S_IFDIR, 0u);
+	}
+	const auto root = local_drive_stat(dir.root_path().string());
+	ASSERT_TRUE(root) << dir.root_path().string();
+	EXPECT_NE(root->mode & S_IFDIR, 0u);
+}
+
+TEST_F(LocalDriveLayerTest, AMissingNameIsNothing)
+{
+	EXPECT_FALSE(local_drive_stat(At("none.txt")));
+	EXPECT_EQ(local_drive_fopen(At("none.txt"), "rb"), nullptr);
+}
+
+TEST_F(LocalDriveLayerTest, FopenWritesAUtf8NameAsOneFile)
+{
+	ASSERT_TRUE(Write(At("\xE2\x82\xAC und \xC2\xA5.txt"), "x"));
+	EXPECT_TRUE(std_fs::is_regular_file(dir / std_fs::path(u8"€ und ¥.txt")));
+	EXPECT_EQ(EntriesInDir(), 1);
+}
+
+// A path that stops at a NUL would reach the file before it.
+TEST_F(LocalDriveLayerTest, APathHoldingANulIsRefused)
+{
+	ASSERT_TRUE(Write(At("plain.txt"), "x"));
+	const auto with_nul = At("plain.txt") + std::string(1, '\0') + "../x";
+	EXPECT_FALSE(local_drive_stat(with_nul));
+	EXPECT_EQ(local_drive_fopen(with_nul, "rb"), nullptr);
+	EXPECT_FALSE(local_drive_fs_path(with_nul));
+}
+
+// Fullwidth slashes and the yen sign become a backslash under Windows' best
+// fit in the narrow calls (DEVCORE, WorstFit, 2025-01-09).
+TEST_F(LocalDriveLayerTest, LookalikeSlashesStayInsideTheirName)
+{
+	ASSERT_TRUE(Write(At("a\xEF\xBC\x8F" "b.txt"), "1"));
+	ASSERT_TRUE(Write(At("c\xEF\xBC\xBC" "d.txt"), "2"));
+	ASSERT_TRUE(Write(At("e\xC2\xA5" "f.txt"), "3"));
+	ASSERT_TRUE(Write(At("g\xE2\x82\xA9" "h.txt"), "4"));
+	EXPECT_EQ(EntriesInDir(), 4);
+	EXPECT_TRUE(OnlyFilesInDir());
+}
+
+TEST_F(LocalDriveLayerTest, AnOverlongSlashStaysInsideItsName)
+{
+	ASSERT_TRUE(Write(At("a\xC0\xAF" "b.txt"), "x"));
+	EXPECT_EQ(EntriesInDir(), 1);
+	EXPECT_TRUE(OnlyFilesInDir());
+	EXPECT_FALSE(std_fs::exists(dir / "a"));
+	EXPECT_FALSE(std_fs::exists(dir / "b.txt"));
+}
+
+TEST_F(LocalDriveLayerTest, AModeOutsideAsciiIsRefused)
+{
+	EXPECT_EQ(local_drive_fopen(At("x.txt"), "w\xC3\xBC"), nullptr);
+	EXPECT_FALSE(std_fs::exists(dir / "x.txt"));
 }
 
 

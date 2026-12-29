@@ -25,6 +25,7 @@
 #	ifndef _WIN32_IE
 #		define _WIN32_IE 0x0400
 #	endif
+#	include <objbase.h>
 #	include <shlobj.h>
 #else // other than Windows
 #	if defined(HAVE_LIBGEN_H)
@@ -66,6 +67,22 @@ static std_fs::path get_or_create_config_dir()
 
 #elif defined(WIN32)
 
+// Wide, so a profile path outside the ANSI code page keeps its characters
+// (ada-tsm1); the roaming folder when the local one is not there.
+static std_fs::path get_local_appdata_dir()
+{
+	for (const auto& id : {FOLDERID_LocalAppData, FOLDERID_RoamingAppData}) {
+		PWSTR wide = nullptr;
+		const auto result = SHGetKnownFolderPath(id, KF_FLAG_CREATE, nullptr, &wide);
+		auto folder = (SUCCEEDED(result) && wide) ? std_fs::path(wide) : std_fs::path();
+		CoTaskMemFree(wide);
+		if (!folder.empty()) {
+			return folder;
+		}
+	}
+	return {};
+}
+
 static std_fs::path get_or_create_config_dir()
 {
 	// An explicit XDG_CONFIG_HOME wins on Windows too. The automation
@@ -77,38 +94,17 @@ static std_fs::path get_or_create_config_dir()
 	if (!xdg_config_home.empty()) {
 		const auto conf_path = std_fs::path(xdg_config_home) /
 		                       DOSBOX_PROJECT_NAME;
-		if (!create_dir_if_not_exist(conf_path)) {
+		// The variable may name a folder nobody has made yet.
+		std::error_code ec = {};
+		std_fs::create_directories(conf_path, ec);
+		if (!std_fs::is_directory(conf_path, ec)) {
 			LOG_ERR("CONFIG: Can't create config directory '%s'",
 			        conf_path.string().c_str());
 		}
 		return conf_path;
 	}
 
-	char appdata_path[MAX_PATH] = {0};
-
-	const int create = 1;
-
-	// CSIDL_LOCAL_APPDATA - The file system directory that serves as a data
-	// repository for local (nonroaming) applications. A typical path is:
-	// C:\Documents and Settings\username\Local Settings\Application Data.
-	//
-	BOOL success = SHGetSpecialFolderPath(nullptr,
-	                                      appdata_path,
-	                                      CSIDL_LOCAL_APPDATA,
-	                                      create);
-
-	if (!success || appdata_path[0] == 0) {
-		// CSIDL_APPDATA - The file system directory that serves as a data
-		// repository for local (nonroaming) applications. A typical path is
-		// C:\Documents and Settings\username\Local Settings\Application Data.
-		//
-		success = SHGetSpecialFolderPath(nullptr,
-		                                 appdata_path,
-		                                 CSIDL_APPDATA,
-		                                 create);
-	}
-
-	const auto conf_path = std_fs::path(appdata_path) / DOSBOX_PROJECT_NAME;
+	const auto conf_path = get_local_appdata_dir() / DOSBOX_PROJECT_NAME;
 
 	if (!create_dir_if_not_exist(conf_path)) {
 		LOG_ERR("CONFIG: Can't create config directory '%s'",
@@ -199,13 +195,7 @@ std_fs::path get_cache_dir()
 	if (!xdg_cache_home.empty()) {
 		return std_fs::path(xdg_cache_home) / DOSBOX_PROJECT_NAME;
 	}
-	char appdata_path[MAX_PATH] = {0};
-	BOOL success = SHGetSpecialFolderPath(nullptr, appdata_path,
-	                                      CSIDL_LOCAL_APPDATA, 1);
-	if (!success || appdata_path[0] == 0) {
-		success = SHGetSpecialFolderPath(nullptr, appdata_path, CSIDL_APPDATA, 1);
-	}
-	return std_fs::path(appdata_path) / DOSBOX_PROJECT_NAME / "cache";
+	return get_local_appdata_dir() / DOSBOX_PROJECT_NAME / "cache";
 #else
 	return get_xdg_cache_home() / DOSBOX_PROJECT_NAME;
 #endif
@@ -220,13 +210,7 @@ std_fs::path get_data_dir()
 	if (!xdg_data_home.empty()) {
 		return std_fs::path(xdg_data_home) / DOSBOX_PROJECT_NAME;
 	}
-	char appdata_path[MAX_PATH] = {0};
-	BOOL success = SHGetSpecialFolderPath(nullptr, appdata_path,
-	                                      CSIDL_LOCAL_APPDATA, 1);
-	if (!success || appdata_path[0] == 0) {
-		success = SHGetSpecialFolderPath(nullptr, appdata_path, CSIDL_APPDATA, 1);
-	}
-	return std_fs::path(appdata_path) / DOSBOX_PROJECT_NAME;
+	return get_local_appdata_dir() / DOSBOX_PROJECT_NAME;
 #else
 	return get_xdg_data_home() / DOSBOX_PROJECT_NAME;
 #endif

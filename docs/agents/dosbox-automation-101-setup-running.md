@@ -86,7 +86,9 @@ DOSBOX_API_TOKEN=$TOKEN dosbox-automation -conf game/dosbox.conf \
 PID=$!
 ```
 
-- No window: env `SDL_VIDEODRIVER=offscreen`. No sound: `SDL_AUDIODRIVER=dummy`.
+- No window: env `SDL_VIDEODRIVER=offscreen`; a host without a display server
+  starts that way unasked (log: `running without a window`). No sound:
+  `SDL_AUDIODRIVER=dummy`.
   On macOS headless runs without OpenGL: the log shows the OpenGL renderer
   failing and the 'software' SDL renderer taking over; rendered frames are
   unshaded.

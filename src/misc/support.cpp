@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText:  2020-2025 The DOSBox Staging Team
 // SPDX-FileCopyrightText:  2002-2021 The DOSBox Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #include "misc/support.h"
 
@@ -359,34 +360,46 @@ const std::vector<std_fs::path>& get_resource_parent_paths()
 }
 
 // Searches mostly the same parent paths as get_resource_parent_paths()
-std::vector<std_fs::path> get_plugin_paths()
+std::vector<std_fs::path> get_plugin_path_candidates()
 {
-	// Intentionally not using the static cache as this function only gets called once.
 	std::vector<std_fs::path> paths = {};
 
 	// Current working directory
-	maybe_add_path(std_fs::path(PluginsDir), paths);
+	paths.emplace_back(PluginsDir);
 
-	maybe_add_path(get_executable_path() / PluginsDir, paths);
+	paths.push_back(get_executable_path() / PluginsDir);
 
 	// This will also resolve `$APP_BUNDLE/Contents/PlugIns` on macOS,
 	// as the filesystem is case-preserving.
-	maybe_add_path(get_executable_path() / ".." / PluginsDir, paths);
+	paths.push_back(get_executable_path() / ".." / PluginsDir);
 
-	maybe_add_path(std_fs::path(CUSTOM_DATADIR) / DOSBOX_PROJECT_NAME / PluginsDir, paths);
+	paths.push_back(std_fs::path(CUSTOM_DATADIR) / DOSBOX_PROJECT_NAME /
+	                PluginsDir);
 
 #if !defined(WIN32) && !defined(MACOSX)
-	maybe_add_path(get_xdg_data_home() / DOSBOX_PROJECT_NAME / PluginsDir, paths);
+	paths.push_back(get_xdg_data_home() / DOSBOX_PROJECT_NAME / PluginsDir);
 
 	for (const auto& data_dir : get_xdg_data_dirs()) {
-		maybe_add_path(data_dir / DOSBOX_PROJECT_NAME / PluginsDir, paths);
+		paths.push_back(data_dir / DOSBOX_PROJECT_NAME / PluginsDir);
 	}
 
-	maybe_add_path(get_executable_path() / "../share" / DOSBOX_PROJECT_NAME / PluginsDir, paths);
+	paths.push_back(get_executable_path() / "../share" /
+	                DOSBOX_PROJECT_NAME / PluginsDir);
 #endif
 
-	maybe_add_path(get_config_dir() / PluginsDir, paths);
+	paths.push_back(get_config_dir() / PluginsDir);
 
+	return paths;
+}
+
+std::vector<std_fs::path> get_plugin_paths()
+{
+	// Intentionally not using the static cache as this function only gets
+	// called once.
+	std::vector<std_fs::path> paths = {};
+	for (const auto& candidate : get_plugin_path_candidates()) {
+		maybe_add_path(candidate, paths);
+	}
 	return paths;
 }
 

@@ -50,6 +50,8 @@ enum class DenyReason {
 	OutsideImageRoots,
 	// The engine's config, data or cache folder (ada-fl3c)
 	EngineFolder,
+	// MAKEIMG over the archive or image the engine was started with
+	StartPackage,
 };
 
 struct MountVerdict {
@@ -106,6 +108,14 @@ MountVerdict ValidateImagePath(const std::filesystem::path& raw_path,
                                const std::vector<std::filesystem::path>& allowed_image_roots,
                                const std::filesystem::path& conf_anchor = {});
 
+// A file MAKEIMG is about to create or replace, judged by its folder and
+// name: the image whitelist where it applies, the engine's folders and files
+// always; it replaces only a disk image, never a link or the start package.
+MountVerdict ValidateNewFilePath(const std::filesystem::path& raw_path,
+                                 MountOrigin origin,
+                                 const std::vector<std::filesystem::path>& allowed_image_roots,
+                                 const std::filesystem::path& conf_anchor);
+
 struct ArchiveVerdict {
 	MountVerdict verdict          = {};
 	ArchiveMount::HeadSniff sniff = {};
@@ -149,15 +159,56 @@ const std::vector<std::filesystem::path>& AllowedImageRoots();
 std::filesystem::path ConfAnchor();
 
 // The config, data and cache folders, canonical; the config folder only
-// outside a portable layout, where it is the program folder (ada-g2q4).
+// outside a portable layout, where it is the program folder (ada-g2q4). The
+// archive folders handed over join them.
 std::vector<std::filesystem::path> EngineFolders();
 
+// EngineFolders(), the token folder, the program's lib and plugins folders
+// and the resources the webserver serves: what no mount may open or lie in.
+std::vector<std::filesystem::path> EngineClosedFolders();
+
+// An overlay writes past the hiding of its base drive, so an overlay folder
+// that holds or lies in anything the engine closes is refused; true too when
+// the folder cannot be resolved.
+bool OverlayFolderReachesEngineFiles(const std::filesystem::path& overlay_dir);
+
+// The archive cache and saves folders in force, wherever the settings put
+// them; MOUNT hands them over at start.
+void SetArchiveFolders(std::vector<std::filesystem::path> folders);
+
+// What a host drive leaves out below its folder (ada-g2q4): the engine
+// folders, the token folder, the primary conf and the engine's executables.
+struct HiddenPaths {
+	std::vector<std::filesystem::path> folders = {};
+	std::vector<std::filesystem::path> files   = {};
+	// Folders in which loadable libraries are hidden by name.
+	std::vector<std::filesystem::path> code_in = {};
+
+	bool IsEmpty() const;
+	// After symlinks; true too when the path or a final link cannot be
+	// resolved.
+	bool Hides(const std::filesystem::path& host_path) const;
+	// Something hidden lies at or below host_path: renaming it would move
+	// that out of the list.
+	bool HoldsAny(const std::filesystem::path& host_path) const;
+};
+
+// The hidden paths that lie strictly below drive_root, canonical.
+HiddenPaths HiddenBelow(const std::filesystem::path& drive_root);
+
+// What a host drive at drive_root never reaches, through a link neither:
+// every closed folder its root does not lie in, every closed file and the
+// libraries in the program folder.
+HiddenPaths DriveHiddenPaths(const std::filesystem::path& drive_root);
+
 // An empty path when conf_dir is, holds or lies inside an engine folder, or
-// is or holds the portable program folder; else conf_dir.
+// is or holds the portable program folder; else conf_dir. One of
+// hidden_by_drives strictly below conf_dir does not count: a drive hides it.
 std::filesystem::path AnchorFor(
         const std::filesystem::path& conf_dir,
         const std::vector<std::filesystem::path>& engine_folders,
-        const std::filesystem::path& portable_program_folder = {});
+        const std::filesystem::path& portable_program_folder       = {},
+        const std::vector<std::filesystem::path>& hidden_by_drives = {});
 
 // Tests only: the drives folder InitPolicyConfig grants, instead of the
 // resource search; empty restores the search.

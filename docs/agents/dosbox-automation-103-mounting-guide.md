@@ -139,6 +139,11 @@ c:
 | 20 MB hard disk, FAT16 | `makeimg game/hdd.img -t hd_20mb -label HDD` |
 
 - Path on the host, relative to the engine's working directory.
+- With the API on, only beside the `-conf` file, under
+  `mount_allowed_image_roots`, or with `-d` in that drive's folder. Never in
+  the engine's own folders, over a link or on an overlay drive.
+- `-force` replaces only a disk image, never the archive the engine started
+  with. After `POST /api/v1/mount/lock` only `-d` works.
 - Asks `Proceed? (Y/N)`: answer with `dosboxctl type y`.
 - Sizes: `fd_160kb` .. `fd_2880kb`, `hd_20mb` .. `hd_2gb`, or `-t hd -size <MB>`.
 
@@ -198,8 +203,8 @@ or add the path to mount_allowed_bases in the primary config.
 The security page of the manual explains the policy.
 ```
 
-A disk image or archive is checked against `mount_allowed_image_roots`, not
-`mount_allowed_bases`, and the refusal says so:
+The policy checks a disk image or archive against `mount_allowed_image_roots`,
+not `mount_allowed_bases`, and the refusal says so:
 
 ```
 /home/me/elsewhere/disk1.img

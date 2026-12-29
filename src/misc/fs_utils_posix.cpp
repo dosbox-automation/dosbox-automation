@@ -528,6 +528,38 @@ bool local_drive_path_exists(const char* path)
 	return access(path, F_OK) == 0;
 }
 
+std::optional<std_fs::path> local_drive_fs_path(const std::string& path)
+{
+	if (path.find('\0') != std::string::npos) {
+		return {};
+	}
+	return std_fs::path(path);
+}
+
+std::optional<LocalDriveStat> local_drive_stat(const std::string& path)
+{
+	struct stat status = {};
+	if (path.find('\0') != std::string::npos || stat(path.c_str(), &status) != 0) {
+		return {};
+	}
+	return LocalDriveStat{static_cast<unsigned int>(status.st_mode),
+	                      static_cast<int64_t>(status.st_size),
+	                      status.st_mtime};
+}
+
+FILE* local_drive_fopen(const std::string& path, const char* mode)
+{
+	if (!mode || path.find('\0') != std::string::npos) {
+		return nullptr;
+	}
+	for (const char* c = mode; *c; ++c) {
+		if (static_cast<unsigned char>(*c) > 0x7f) {
+			return nullptr;
+		}
+	}
+	return fopen(path.c_str(), mode);
+}
+
 bool local_drive_rename_file_or_directory(const char* old_path, const char* new_path)
 {
 	return rename(old_path, new_path) == 0;

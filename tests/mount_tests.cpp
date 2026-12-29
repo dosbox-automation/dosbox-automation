@@ -1811,6 +1811,20 @@ TEST_F(MountTest, AWildcardFloppySetWithALetterMountsAsFloppies)
 	EXPECT_TRUE(Mounted('A'));
 }
 
+// The drive manager's images go with the DOS drives: an image it kept would
+// stay open after DOS has gone, and Windows cannot delete an open file.
+TEST_F(MountTest, ClearingTheDrivesReleasesTheDriveManagersImages)
+{
+	write_dos1_floppy(test_file_path / "set1.img");
+	write_dos1_floppy(test_file_path / "set2.img");
+	ASSERT_TRUE(Mount("A " + P("set?.img")).has_value());
+	ASSERT_FALSE(DriveManager::GetFilesystemImages(0).empty());
+	const std::weak_ptr<DOS_Drive> first = DriveManager::GetFilesystemImages(0).front();
+	DOS_ClearDrivesAndFiles();
+	EXPECT_TRUE(DriveManager::GetFilesystemImages(0).empty());
+	EXPECT_TRUE(first.expired());
+}
+
 TEST_F(MountTest, AMissingPathWithoutALetterTakesNoLetter)
 {
 	const auto before = MountedLetters();

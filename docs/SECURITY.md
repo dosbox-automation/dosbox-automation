@@ -88,15 +88,40 @@ webserver an attack surface by design. The short version:
   the start folder) counts as an allowed root for all of them, so a recipe
   can reach the files sitting next to it; the primary config's folder never
   does, nor a folder at, inside or above the engine's own config, data and
-  cache folders, nor in a portable layout the program folder or one above
-  it. Those engine folders are never mounted while the whitelist applies,
+  cache folders or its token folder, nor in a portable layout the program
+  folder or one above it. Those folders are never mounted while the
+  whitelist applies,
   apart from the drives folder the engine mounts Y: from (the config folder
   only outside a portable layout, where it is the program folder), and
   CONFIG inside DOS writes no host files then (-wc, -wcd and -wl are
-  refused). So the guest can neither read the token file nor rewrite the
-  primary config, unless a mount_allowed_bases entry lies above those
-  folders. Beyond that anchor, whitelists are read from the primary config
-  only, so a bundled game config cannot widen them.
+  refused). The archive cache and saves folders count as engine folders
+  wherever archive_cache_path and archive_sidecar_path put them, and the
+  `lib` folder beside the executable, every folder plugins load from and
+  the resource folder
+  the webserver serves its pages from count with them (the drives folder
+  Y: comes from excepted). A drive leaves out the engine folders, the
+  token folder, the primary config, the engine's executables, the scripts
+  the packages ship (the tarball's launcher, dosboxctl, cheat-workbench)
+  and the libraries (.dll, .so, .dylib) in the program folder; games
+  beside the engine stay open. DOS does not list them and cannot open, create, rename
+  or delete anything in them, nor rename a folder above them; a link
+  inside the drive or an overlay does not lead there either, a link to a
+  missing file neither. Only an engine folder the drive itself was mounted
+  from stays open to that drive (from 0.86.0; before, a mount_allowed_bases
+  entry above those folders showed them, and a link led anywhere). An overlay
+  (`MOUNT -t overlay`) reads and writes past what its base drive leaves
+  out, so an overlay folder that holds or lies in any of them is refused,
+  with the webserver on or off (from 0.86.0). MAKEIMG creates its image
+  only where an image could be mounted from: while the whitelist applies,
+  beside the -conf file, under mount_allowed_image_roots or, with `-d`, in
+  the drive's own folder; never in those folders or through a link, with
+  the webserver on or off. It replaces only a disk image and never the
+  archive or image the engine was started with, names no host path once
+  the mounts are locked, and `-d` refuses an overlay drive (from 0.86.0;
+  before, MAKEIMG wrote wherever its path pointed). So the guest
+  can neither read the token file nor rewrite the primary config. Beyond
+  that anchor, whitelists are read from the primary config only, so a
+  bundled game config cannot widen them.
 - Archive mounts (zip, RAR, 7z, tar) go through the same path validation
   as disk images, then a structure check on the file's own bytes, and the
   archive is read by a separate helper process that links the reader
@@ -204,6 +229,19 @@ webserver an attack surface by design. The short version:
   mount policy as from any configuration. A game folder's configuration
   that already loaded as the local `dosbox.conf`, or that also comes as a
   `-conf` file, loads once.
+  A `drives/` folder at the package's root becomes one generated MOUNT
+  line per drive letter in AUTOEXEC.BAT, before the `[autoexec]`. The
+  member names on those lines come from the archive, and so do the label
+  and PATH of a `drives/x.conf`. A name or PATH that holds a quote, `%`,
+  `<`, `>`, `|` or a control character is left out with a note, and so is
+  one that turns into such a character only in DOS: AUTOEXEC.BAT reaches
+  DOS converted to the code page, and a character the code page lacks
+  falls back to ASCII (a typographic quote becomes `"`, U+203A becomes
+  `>`). The check runs on that fallback form, which covers every code page
+  KEYB can switch to later. A label takes only letters, digits, `_` and
+  `-`, and never begins with `-`. A line longer than the 4095 bytes a
+  batch line holds is not written; of a floppy set, the images that fit
+  are kept in order and the rest are left out with a note.
   Its other network settings take effect as from any configuration, since
   multiplayer games need them. With `ne2000 = on` the DOS side reaches the
   network; the host's loopback services, the REST API among them, stay out
@@ -255,6 +293,12 @@ webserver an attack surface by design. The short version:
 - Lua scripts run sandboxed: no filesystem or process access, bytecode
   rejected, dangerous globals removed, instruction and pattern-complexity
   limits against runaway scripts.
+- The dynamic core never holds memory that is writable and executable at
+  once. Its code cache is mapped writable only; a block becomes executable
+  when its code is compiled and writable again only while it is rewritten.
+  A guest that gets the engine to write into compiled code crashes it
+  instead of running what it wrote. Before 0.86.0 the cache started out
+  writable and executable on Linux and the BSDs, and stayed so on Windows.
 
 If a security fix changes any of this, this file and the manual page above
 are updated together with the fix.

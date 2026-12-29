@@ -21,7 +21,8 @@ struct InputEvent {
 		Key,
 		MouseMove,
 		MouseButton,
-		MouseWheel
+		MouseWheel,
+		Delay
 	} type = Type::Key;
 
 	// Key params

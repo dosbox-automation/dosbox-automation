@@ -12,7 +12,6 @@ import zipfile
 from pathlib import Path
 
 import pytest
-
 from conftest import WORKSPACE, start_dosbox_instance
 
 GUEST = Path(__file__).resolve().parents[1] / "files" / "paging" / "PGFAULT.COM"

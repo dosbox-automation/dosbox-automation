@@ -50,7 +50,12 @@ struct DriveFolders {
 	std::vector<std::string> lines = {};
 	// What was left out, and why, for the log.
 	std::vector<std::string> notes = {};
-	bool mounts_c                  = false;
+	// The folder drives that mount read-only beside the one with the sidecar.
+	std::vector<std::string> sidecar_notes = {};
+	bool mounts_c                          = false;
+	// The same drives beside a MOUNT of the whole archive, which keeps the
+	// archive's one sidecar: every folder drive mounts read-only.
+	std::vector<std::string> lines_beside_archive_mount = {};
 };
 
 // read_conf gives the text of a drives/<x>.conf member, or none.

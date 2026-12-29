@@ -2577,6 +2577,14 @@ source tree.
                  https://facebook.github.io/zstd/
                  License: BSD-3-Clause OR GPL-2.0-only (used under BSD-3-Clause)
 
+  alsa-lib       ALSA sequencer MIDI output and SDL's ALSA audio driver,
+                 linked statically on Linux; its configuration files ship
+                 in the Linux packages (vendor/alsa-conf)
+                 Copyright (c) Jaroslav Kysela and alsa-lib contributors
+                 https://www.alsa-project.org/
+                 License: LGPL-2.1-or-later (text in the vendored libraries
+                 section)
+
   libarchive     Archive reading for archive mounts (zip, RAR, 7z, tar)
                  Copyright (c) 2003-2024 Tim Kientzle and libarchive contributors
                  https://www.libarchive.org
@@ -3415,19 +3423,19 @@ BUNDLED DOS UTILITIES (resources/drives/y/dos/)
                  Source: https://archive.org/details/infozip_msdos
                  Homepage: https://infozip.sourceforge.net/
 
-  VIEW           Text and hex file viewer (v1.3, SJ-ACC-0650)
+  VIEW           Text and hex file viewer (v1.3.1, SJ-ACC-0650)
                  Copyright (c) 2026 dosbox automation project
                  License: GPL-3.0-or-later (a separate program, bundled)
-                 Source: vendor/dos-programs/view-1.3.zip (SOURCE/VIEW)
+                 Source: vendor/dos-programs/view-1.3.1.zip (SOURCE/VIEW)
                  Homepage: https://dosbox-automation.org
                  Links the Open Watcom C runtime (below) under an
                  additional permission per GPL-3.0 section 7, stated in
                  the package's DOC/VIEW/README.TXT.
 
-  UniMenu        Program menu for archive mounts (v0.3, SJ-ACC-0660)
+  UniMenu        Program menu for archive mounts (v0.3.1, SJ-ACC-0660)
                  Copyright (c) 2026 dosbox automation project
                  License: GPL-3.0-or-later (a separate program, bundled)
-                 Source: vendor/dos-programs/unimenu-0.3.zip (SOURCE/UNIMENU),
+                 Source: vendor/dos-programs/unimenu-0.3.1.zip (SOURCE/UNIMENU),
                  with the dostui library it is built on (same licence)
                  Homepage: https://dosbox-automation.org
                  Links the Open Watcom C runtime (below) under an

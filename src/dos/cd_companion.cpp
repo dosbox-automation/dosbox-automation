@@ -3,13 +3,19 @@
 //
 #include "dos/cd_companion.h"
 
+#include "dos/archive/member_path.h"
 #include "dos/dos_names.h"
 #include "utils/checks.h"
 
 #include <algorithm>
+#include <limits>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#if defined(WIN32)
+#include <windows.h>
+#endif
 
 CHECK_NARROWING();
 
@@ -61,6 +67,62 @@ bool EqualsIgnoringAsciiCase(const String& a, const String& b)
 	       });
 }
 
+#if defined(WIN32)
+// The system's ANSI code page, not the process one: the manifest makes the
+// latter UTF-8, while a ripper on Windows writes the former (ada-qx4k).
+UINT SystemAnsiCodePage()
+{
+	DWORD code_page  = 0;
+	const auto chars = GetLocaleInfoEx(LOCALE_NAME_SYSTEM_DEFAULT,
+	                                   LOCALE_IDEFAULTANSICODEPAGE |
+	                                           LOCALE_RETURN_NUMBER,
+	                                   reinterpret_cast<LPWSTR>(&code_page),
+	                                   sizeof(code_page) / sizeof(wchar_t));
+	return chars > 0 ? code_page : 0;
+}
+
+std::optional<fs::path> PathInCodePage(const std::string& bytes, const UINT code_page)
+{
+	if (bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+		return {};
+	}
+	const auto size  = static_cast<int>(bytes.size());
+	const auto chars = MultiByteToWideChar(
+	        code_page, MB_ERR_INVALID_CHARS, bytes.data(), size, nullptr, 0);
+	if (chars <= 0) {
+		return {};
+	}
+	auto wide = std::wstring(static_cast<size_t>(chars), L'\0');
+	if (MultiByteToWideChar(code_page,
+	                        MB_ERR_INVALID_CHARS,
+	                        bytes.data(),
+	                        size,
+	                        wide.data(),
+	                        chars) != chars) {
+		return {};
+	}
+	return fs::path(wide);
+}
+#endif
+
+// A name as the cue wrote it: UTF-8 when it is valid UTF-8, else on Windows
+// the system's ANSI code page; nothing when neither reads it.
+std::optional<fs::path> CompanionName(const std::string& name)
+{
+#if defined(WIN32)
+	if (auto utf8 = ArchiveMount::PathFromUtf8(name)) {
+		return utf8;
+	}
+	const auto ansi = SystemAnsiCodePage();
+	if (ansi == 0 || ansi == CP_UTF8) {
+		return {};
+	}
+	return PathInCodePage(name, ansi);
+#else
+	return fs::path(name);
+#endif
+}
+
 // The canonical path of candidate when it is a regular file, not a link,
 // and a direct child of dir.
 std::optional<fs::path> PlainChild(const fs::path& candidate, const fs::path& dir)
@@ -82,6 +144,10 @@ std::optional<fs::path> PlainChild(const fs::path& candidate, const fs::path& di
 std::optional<Resolved> Resolve(const fs::path& image,
                                 const std::string_view name, std::string* why)
 {
+	// A host call would stop at the NUL and open the file named before it.
+	if (name.find('\0') != std::string_view::npos) {
+		return Refuse(why, "the name holds a NUL byte");
+	}
 	std::error_code ec = {};
 	const auto dir     = fs::canonical(image, ec).parent_path();
 	if (ec) {
@@ -94,14 +160,18 @@ std::optional<Resolved> Resolve(const fs::path& image,
 	if (DosNames::IsWindowsReservedDeviceName(last)) {
 		return Refuse(why, "'" + last + "' is a device name");
 	}
+	const auto last_path = CompanionName(last);
+	if (!last_path) {
+		return Refuse(why, "'" + last + "' is in no code page this host reads");
+	}
 
 	if (!HasDirectoryPart(name)) {
-		if (auto exact = PlainChild(dir / fs::path(last), dir)) {
+		if (auto exact = PlainChild(dir / *last_path, dir)) {
 			return Resolved{std::move(*exact), false};
 		}
 	}
 
-	const auto want              = fs::path(last).native();
+	const auto want              = last_path->native();
 	std::vector<fs::path> folded = {};
 	auto it                      = fs::directory_iterator(dir, ec);
 	for (; !ec && it != fs::directory_iterator(); it.increment(ec)) {

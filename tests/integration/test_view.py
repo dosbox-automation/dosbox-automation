@@ -15,8 +15,11 @@ import time
 from pathlib import Path
 
 import pytest
-
 from conftest import WORKSPACE
+
+# The bundled build: its version and part number.
+VIEW_VERSION = "1.3.1"
+VIEW_PART = "SJ-ACC-0650-20261123"
 
 VIEW_COM = Path(os.environ.get(
     "VIEW_COM",
@@ -368,8 +371,8 @@ def test_help_and_back(view_env):
     key(client, "KBD_f1")
     # the title row is drawn first, the licence lines close the page
     text = wait_text(client, "at github.com/open-watcom")
-    assert "VIEW 1.3 help - any key returns" in text, text
-    assert "SJ-ACC-0650-20261108" in text, text
+    assert f"VIEW {VIEW_VERSION} help - any key returns" in text, text
+    assert VIEW_PART in text, text
     assert "ABSOLUTELY NO WARRANTY" in text, text
     assert "GNU General Public License" in text, text
     assert "dosbox-automation.org" in text, text
@@ -397,7 +400,7 @@ def test_slash_question_shows_the_banner_and_the_licence(view_env):
     client = view_env()
     type_text(client, "view /?\n")
     text = wait_text(client, "ABSOLUTELY NO WARRANTY")
-    assert "VIEW.COM 1.3 - simple text viewer" in text, text
+    assert f"VIEW.COM {VIEW_VERSION} - simple text viewer" in text, text
     assert "VIEW.COM [filename] [/?] [/H] [/M]" in text, text
     assert "Without a filename, VIEW shows what is piped in: TYPE FILE.TXT | VIEW" in text, text
 
@@ -406,7 +409,7 @@ def test_a_missing_file_shows_the_banner(view_env):
     client = view_env()
     type_text(client, "view nosuch.txt\n")
     text = wait_text(client, "VIEW: cannot open nosuch.txt")
-    assert "VIEW.COM 1.3 - simple text viewer" in text, text
+    assert f"VIEW.COM {VIEW_VERSION} - simple text viewer" in text, text
 
 
 def test_ctrl_z_ends_the_text(view_env):

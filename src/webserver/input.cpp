@@ -31,7 +31,6 @@ using json = nlohmann::json;
 namespace Webserver {
 
 static const std::unordered_map<std::string, KBD_KEYS> key_name_map = {
-        {        "KBD_NONE",         KBD_NONE},
         {           "KBD_1",            KBD_1},
         {           "KBD_2",            KBD_2},
         {           "KBD_3",            KBD_3},
@@ -170,6 +169,7 @@ static void dispatch_input_event(const InputEvent& ev)
 	case InputEvent::Type::MouseWheel:
 		MOUSE_InjectWheel(ev.wheel_delta);
 		break;
+	case InputEvent::Type::Delay: break;
 	}
 
 	in_replay_dispatch = false;
@@ -362,6 +362,7 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 	        {  "mouse_move", {"x_rel", "y_rel", "x_abs", "y_abs"}},
 	        {"mouse_button",                          {"button", "pressed"}},
 	        { "mouse_wheel",                                      {"delta"}},
+	        {       "delay",                                             {}},
 	};
 	static const std::vector<std::string> common_fields = {
 	        "type", "t", "delay_ms", "frame"};
@@ -372,6 +373,19 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 		       fields.end();
 	};
 
+	// {"delay_ms": 900} on its own is how people write a pause.
+	auto is_bare_delay = [](const json& event) {
+		if (!event.is_object() || event.empty()) {
+			return false;
+		}
+		for (const auto& [field_name, field_value] : event.items()) {
+			if (field_name != "t" && field_name != "delay_ms") {
+				return false;
+			}
+		}
+		return true;
+	};
+
 	std::vector<InputEvent> events;
 
 	// Running timeline position for 'delay_ms' (relative) timing
@@ -380,7 +394,9 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 	for (const auto& jev : body["events"]) {
 		InputEvent ev = {};
 
-		const auto type_str = jev.value("type", "key");
+		const auto type_str = is_bare_delay(jev)
+		                            ? std::string("delay")
+		                            : jev.value("type", "key");
 
 		const auto af = allowed_fields.find(type_str);
 		if (af != allowed_fields.end()) {
@@ -447,8 +463,16 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 		}
 
 		if (type_str == "key") {
-			ev.type             = InputEvent::Type::Key;
-			const auto key_name = jev.value("key", "KBD_NONE");
+			ev.type = InputEvent::Type::Key;
+			if (!jev.contains("key")) {
+				res.status = 400;
+				json err;
+				err["error"] = "A key event needs 'key'. A pause "
+				               "is an event with only 'delay_ms'";
+				send_json(res, err);
+				return;
+			}
+			const auto key_name = jev["key"].get<std::string>();
 			auto it             = key_name_map.find(key_name);
 			if (it == key_name_map.end()) {
 				res.status = 400;
@@ -479,6 +503,15 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 		} else if (type_str == "mouse_wheel") {
 			ev.type        = InputEvent::Type::MouseWheel;
 			ev.wheel_delta = jev.value("delta", 0.0f);
+		} else if (type_str == "delay") {
+			ev.type = InputEvent::Type::Delay;
+			if (!jev.contains("t") && !jev.contains("delay_ms")) {
+				res.status = 400;
+				json err;
+				err["error"] = "A delay event needs 'delay_ms' or 't'";
+				send_json(res, err);
+				return;
+			}
 		} else {
 			res.status = 400;
 			json err;
@@ -749,6 +782,7 @@ static json event_to_json(const InputEvent& ev)
 		j["type"]  = "mouse_wheel";
 		j["delta"] = ev.wheel_delta;
 		break;
+	case InputEvent::Type::Delay: j["type"] = "delay"; break;
 	}
 	return j;
 }

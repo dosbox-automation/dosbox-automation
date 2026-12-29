@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText:  2024-2025 The DOSBox Staging Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #include "library.h"
 
@@ -59,8 +60,10 @@ Library::Library(const std_fs::path& _library_path)
 #else // Windows, Linux
 
 	// We use the path of the dynamic-link library directly on Windows and
-	// Linux.
-	const auto dynlib_path = library_path;
+	// Linux; dynlib_open takes only an absolute one on Windows.
+	std::error_code ec     = {};
+	const auto absolute    = std_fs::absolute(library_path, ec);
+	const auto dynlib_path = ec ? library_path : absolute;
 #endif
 
 	lib_handle = dynlib_open(dynlib_path);

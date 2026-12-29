@@ -25,7 +25,7 @@ project(dosbox-automation
   VERSION 0.86.0
 )
 
-set(DOSBOX_VERSION ${PROJECT_VERSION}-pre2)
+set(DOSBOX_VERSION ${PROJECT_VERSION})
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -920,6 +920,7 @@ target_link_libraries(dosboxcommon PRIVATE
 target_link_libraries(dosbox PRIVATE
   nlohmann_json::nlohmann_json
   dosboxcommon
+  exitlog
   SDL3::Headers
 )
 

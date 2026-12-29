@@ -339,6 +339,11 @@ void DriveManager::Init()
 	//                   "cycledrive", "Cycle Drv");
 }
 
+void DriveManager::ReleaseAll()
+{
+	drive_infos.fill({});
+}
+
 void DRIVES_Init()
 {
 	DriveManager::Init();

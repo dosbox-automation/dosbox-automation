@@ -15,6 +15,7 @@ import pytest
 from dosbox_client import DosboxClient
 
 SETTING_SECTIONS = {
+    "core": "cpu",
     "cpu_cycles": "cpu",
     "cpu_cycles_protected": "cpu",
     "cpu_throttle": "cpu",
@@ -197,7 +198,8 @@ def engine_home(work_dir: Path) -> Path:
 
 def start_dosbox_instance(work_dir, autoexec_lines=None, extra_sets=None,
                           conf_dir=None, allowed_image_roots=None,
-                          settings=None, extra_env=None, extra_args=None):
+                          settings=None, extra_env=None, extra_args=None,
+                          unset_env=None):
     """Start a headless DOSBox instance with optional autoexec and config.
 
     conf_dir: directory for the config file. The mount policy's conf
@@ -212,6 +214,9 @@ def start_dosbox_instance(work_dir, autoexec_lines=None, extra_sets=None,
 
     extra_args: arguments after the options, e.g. a PATH the engine mounts
     or runs on its own (an archive, a directory, an executable).
+
+    unset_env: variables removed from the engine's environment, such as
+    SDL_VIDEODRIVER, which is set to offscreen otherwise.
 
     Returns a DosboxInstance with client, process, and work_dir.
     """
@@ -284,6 +289,8 @@ def start_dosbox_instance(work_dir, autoexec_lines=None, extra_sets=None,
     if not visible:
         env["SDL_VIDEODRIVER"] = "offscreen"
         env["SDL_AUDIODRIVER"] = "dummy"
+    for name in unset_env or ():
+        env.pop(name, None)
 
     cmd = [
         DOSBOX_BIN,

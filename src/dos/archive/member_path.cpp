@@ -109,8 +109,14 @@ std::optional<std::filesystem::path> PathFromUtf8(const std::string_view utf8)
 		return {};
 	}
 	auto wide = std::wstring(static_cast<size_t>(chars), L'\0');
-	MultiByteToWideChar(
-	        CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), size, wide.data(), chars);
+	if (MultiByteToWideChar(CP_UTF8,
+	                        MB_ERR_INVALID_CHARS,
+	                        utf8.data(),
+	                        size,
+	                        wide.data(),
+	                        chars) != chars) {
+		return {};
+	}
 	return std::filesystem::path(wide);
 #else
 	return std::filesystem::path(std::string(utf8));

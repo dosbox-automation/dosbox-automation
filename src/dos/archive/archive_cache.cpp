@@ -10,6 +10,7 @@
 #include "dos/archive/exclusive_file.h"
 #include "dos/archive/member_path.h"
 #include "dos/archive/random_name.h"
+#include "misc/exit_log.h"
 #include "utils/checks.h"
 
 #include <algorithm>
@@ -847,8 +848,10 @@ ArchiveCache::Lease::~Lease()
 	}
 	impl->toml.root.Set("last_use", impl->Now());
 	auto error = std::string();
+	// An archive drive the drive manager keeps goes during static
+	// destruction, after the logger.
 	if (!ArchiveToml::WriteAtomically(impl->dir / EntryTomlName, impl->toml, &error)) {
-		augra::log_warn(LogComponent, "%s", error.c_str());
+		ExitLog::Warn(LogComponent, error);
 	}
 	impl->lock.reset();
 }

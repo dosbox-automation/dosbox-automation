@@ -1,0 +1,27 @@
+#!/bin/sh
+# This file is part of the dosbox-automation Project.
+# License: GPL-2.0-or-later. Contact: dosbox-automation-project@trinity2k.net
+#
+# Sourced by AppRun.sh: quick-sharun pointed the static alsa-lib at the AppDir.
+# Host configuration and plugins go together (its alsa.conf may load hook
+# plugins); the bundled set stays out of share/alsa, which sharun would prefer.
+
+if [ -z "${ALSA_CONFIG_DIR:-}" ]; then
+	if [ -f /usr/share/alsa/alsa.conf ]; then
+		export ALSA_CONFIG_DIR=/usr/share/alsa
+	else
+		export ALSA_CONFIG_DIR="$APPDIR/share/dosbox-automation/alsa"
+	fi
+fi
+
+if [ -z "${ALSA_PLUGIN_DIR:-}" ]; then
+	# The search order of the vcpkg alsa port's own lookup.
+	for _da_alsa_plugins in "/usr/lib/$(uname -m)-linux-gnu/alsa-lib" \
+		/usr/lib64/alsa-lib /usr/lib/alsa-lib; do
+		if [ -d "$_da_alsa_plugins" ]; then
+			export ALSA_PLUGIN_DIR="$_da_alsa_plugins"
+			break
+		fi
+	done
+	unset _da_alsa_plugins
+fi

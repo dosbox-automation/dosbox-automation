@@ -8,6 +8,7 @@ its sidecar by hash, a deleted sidecar brings the base back."""
 import shutil
 import time
 
+import pytest
 from test_archive_mount import build_zip, sha256, wait_text
 
 SIDECAR_TOML = ".source-archive.toml"
@@ -118,3 +119,38 @@ def test_a_second_engine_on_the_same_archive_is_refused(dosbox_e2e, tmp_path):
         settings=settings_for(tmp_path),
     )
     wait_text(inst2.client, "in use by another mount")
+
+
+def only_cache_entry(tmp_path):
+    dirs = [t.parent for t in (tmp_path / "cache").glob("*/*/" + SIDECAR_TOML)]
+    assert len(dirs) == 1, dirs
+    return dirs[0]
+
+
+# The engine writes the record and the cache entry's last use as it shuts
+# down; a write that fails then is reported and the engine still ends cleanly.
+@pytest.mark.parametrize("folder,note", [(only_sidecar, "[WARN] union: record write"),
+                                         (only_cache_entry, "[WARN] archive_cache:")])
+def test_a_write_that_fails_at_exit_is_reported_and_the_engine_ends(dosbox_e2e, tmp_path,
+                                                                     folder, note):
+    zip_path = build_zip(tmp_path / "game" / "doom.zip")
+    inst = dosbox_e2e(autoexec_lines=[f"mount c {zip_path}", "c:"],
+                      conf_dir=tmp_path / "game", settings=settings_for(tmp_path))
+    wait_text(inst.client, "C:\\>")
+    read_only = folder(tmp_path)
+    read_only.chmod(0o500)
+    try:
+        r = inst.client.type_string("del readme.txt\n")
+        assert r.status_code == 200, r.text
+        # The echo shows before Enter has run DEL; the next prompt does not.
+        deadline = time.monotonic() + 15.0
+        while "C:\\>" not in wait_text(inst.client, "del readme.txt").split(
+                "del readme.txt", 1)[1]:
+            assert time.monotonic() < deadline, "DEL never returned to the prompt"
+            time.sleep(0.2)
+        inst.shutdown()
+    finally:
+        read_only.chmod(0o700)
+    log = (inst.work_dir / "dosbox-stderr.log").read_text(encoding="utf-8", errors="replace")
+    assert inst.proc.returncode == 0, log[-3000:]
+    assert note in log, log[-3000:]

@@ -71,10 +71,14 @@ bool PackageConfEnabled();
 // The built-in, shipped and user profiles in their order; notes are logged.
 std::vector<PackageProfile::Profile> ProfileOrder();
 
+// The start follows an archive's drives/ folders; a MOUNT does not.
+enum class ReadFor { Start, Mount };
+
 // One game's confs from an archive or a game folder, or among several games
 // the conf at the root; none without a conf or when it cannot be read (logged).
 std::optional<Package> ReadPackage(const std::filesystem::path& archive_or_folder,
-                                   const std::vector<PackageProfile::Profile>& order);
+                                   const std::vector<PackageProfile::Profile>& order,
+                                   ReadFor read_for = ReadFor::Start);
 
 // One [autoexec] line of a package conf as it runs: relative MOUNT paths named
 // against the archive or folder. None when it is left out (logged) or, with

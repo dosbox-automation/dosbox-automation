@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-for tool in cmake ldd tar xz realpath sed mktemp cp uname; do
+for tool in cmake ldd tar xz realpath sed mktemp cp uname strings grep; do
     if ! command -v "$tool" > /dev/null; then
         echo "error: required tool '$tool' not found in PATH" >&2
         exit 1
@@ -150,6 +150,18 @@ if [ -f "$decor_build/decor-augra.so" ]; then
     echo "bundled libdecor-0.so.0 + decor-augra.so"
 fi
 
+# alsa-lib is linked in statically and reads the machine's /usr/share/alsa;
+# its own configuration files go along for machines without one.
+alsa_conf="$source_dir/vendor/alsa-conf"
+alsa_version=$(cat "$alsa_conf/VERSION")
+# No grep -q: it stops at the first match and pipefail sees strings die of SIGPIPE.
+if ! strings -a "$stage/$name/bin/dosbox-automation" | grep -xF "$alsa_version" > /dev/null; then
+    echo "error: the engine's alsa-lib is not $alsa_version; update $alsa_conf" >&2
+    exit 1
+fi
+mkdir -p "$stage/$name/share/dosbox-automation/alsa"
+cp -R --preserve=timestamps "$alsa_conf/conf/." "$stage/$name/share/dosbox-automation/alsa/"
+
 # Launch wrapper: sets LIBDECOR_PLUGIN_DIR so the bundled decoration
 # plugin is found instead of the system GTK3 one.
 wrapper="$stage/$name/dosbox-automation"
@@ -158,6 +170,9 @@ cat > "$wrapper" << 'WEOF'
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 export LIBDECOR_PLUGIN_DIR="$SCRIPT_DIR/bin/lib/libdecor/plugins-1"
 export DOSBOX_DECOR_ICON="$SCRIPT_DIR/share/dosbox-automation/icons/png/icon_256.png"
+if [ -z "${ALSA_CONFIG_DIR:-}" ] && [ ! -f /usr/share/alsa/alsa.conf ]; then
+    export ALSA_CONFIG_DIR="$SCRIPT_DIR/share/dosbox-automation/alsa"
+fi
 exec "$SCRIPT_DIR/bin/dosbox-automation" "$@"
 WEOF
 chmod 755 "$wrapper"

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText:  2002-2021 The DOSBox Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #include "dos/drives.h"
 #include "drive_local.h"
@@ -60,6 +61,15 @@ bool logoverlay = false;
 //Either upgrade addentry to support directories. (without actually caching stuff in! (code in testing))
 //Or create an empty directory in local drive base. 
 
+bool Overlay_Drive::OverlayHides(const char* dos_name) const
+{
+	char host_name[CROSS_LEN];
+	safe_strcpy(host_name, overlaydir);
+	safe_strcat(host_name, dos_name);
+	CROSS_FILENAME(host_name);
+	return IsHidden(host_name);
+}
+
 bool Overlay_Drive::RemoveDir(const char * dir) {
 	//DOS_RemoveDir checks if directory exists.
 #if OVERLAY_DIR
@@ -74,6 +84,10 @@ bool Overlay_Drive::RemoveDir(const char * dir) {
 		safe_strcpy(odir, overlaydir);
 		safe_strcat(odir, dir);
 		CROSS_FILENAME(odir);
+		if (IsHidden(odir)) {
+			DOS_SetError(DOSERR_PATH_NOT_FOUND);
+			return false;
+		}
 		const auto result_ok = local_drive_remove_dir(odir);
 		if (result_ok) {
 			remove_DOSdir_from_cache(dir);
@@ -150,6 +164,10 @@ bool Overlay_Drive::MakeDir(const char * dir) {
 	safe_strcpy(newdir, overlaydir);
 	safe_strcat(newdir, dir);
 	CROSS_FILENAME(newdir);
+	if (IsHidden(newdir)) {
+		DOS_SetError(DOSERR_ACCESS_DENIED);
+		return false;
+	}
 	const int result = local_drive_create_dir(newdir);
 	if (result == DOSERR_NONE) {
 		char fakename[CROSS_LEN];
@@ -255,6 +273,10 @@ std::pair<NativeFileHandle, std::string> Overlay_Drive::create_file_in_overlay(
 	safe_strcat(newname, dos_filename); // HERE we need to convert it to
 	                                    // Linux TODO
 	CROSS_FILENAME(newname);
+	if (IsHidden(newname)) {
+		DOS_SetError(DOSERR_ACCESS_DENIED);
+		return {InvalidNativeFileHandle, newname};
+	}
 
 	NativeFileHandle file_handle = create_native_file(newname, attributes);
 	//Check if a directories are part of the name:
@@ -387,13 +409,13 @@ Overlay_Drive::Overlay_Drive(const char *startdir,
 	// by explicitly converting to UTF-16 first.
 	#if defined(WIN32)
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(startdir, utf16_path)) {
+	if (!host_path_to_utf16(startdir, utf16_path)) {
 		error = -1;
 		return;
 	}
 	const bool is_absolute = std_fs::path(utf16_path).is_absolute();
 	memset(utf16_path, 0, sizeof(utf16_path));
-	if (!codepage437_to_utf16(overlay, utf16_path)) {
+	if (!host_path_to_utf16(overlay, utf16_path)) {
 		error = -1;
 		return;
 	}
@@ -494,6 +516,10 @@ std::unique_ptr<DOS_File> Overlay_Drive::FileOpen(const char* name, uint8_t flag
 	safe_strcpy(newname, overlaydir);
 	safe_strcat(newname, name);
 	CROSS_FILENAME(newname);
+	if (IsHidden(newname)) {
+		DOS_SetError(DOSERR_FILE_NOT_FOUND);
+		return nullptr;
+	}
 
 	NativeFileHandle file_handle = open_native_file(newname, write_access);
 	if (file_handle != InvalidNativeFileHandle) {
@@ -646,6 +672,9 @@ bool Overlay_Drive::Sync_leading_dirs(const char* dos_filename){
 			safe_strcpy(dirnameoverlay, overlaydir);
 			safe_strcat(dirnameoverlay, dirname);
 			CROSS_FILENAME(dirnameoverlay);
+			if (IsHidden(dirnameoverlay)) {
+				return false;
+			}
 			if (stat(dirnameoverlay,&overlaytest) == 0 ) {
 				//item exist. Check if it is a folder, if not a folder =>fail!
 				if ((overlaytest.st_mode & S_IFDIR) ==0) return false;
@@ -752,6 +781,9 @@ void Overlay_Drive::update_cache(bool read_directory_contents) {
 			safe_strcat(dirpush, end); // Linux ?
 
 			assert(dirp == nullptr);
+			if (IsHidden(dir)) {
+				continue;
+			}
 			dirp = open_directory(dir);
 			if (dirp == nullptr) continue;
 
@@ -803,6 +835,9 @@ void Overlay_Drive::update_cache(bool read_directory_contents) {
 			safe_strcpy(dosname, (*i).c_str());
 			upcase(dosname);  //Should not be really needed, as uppercase in the overlay is a requirement...
 			CROSS_DOSFILENAME(dosname);
+			if (OverlayHides(dosname)) {
+				continue;
+			}
 			if (logoverlay) LOG_MSG("update cache add dosname %s",dosname);
 			DOSnames_cache.emplace_back(dosname);
 		}
@@ -921,6 +956,9 @@ again:
 #endif
 
 	safe_strcat(ovname, prel);
+	if (IsHidden(ovname)) {
+		goto again;
+	}
 	bool statok = ( stat(ovname,&stat_block)==0);
 
 	if (logoverlay) LOG_MSG("listing %s",dir_entcopy);
@@ -998,6 +1036,10 @@ bool Overlay_Drive::FileUnlink(const char * name) {
 	safe_strcpy(overlayname, overlaydir);
 	safe_strcat(overlayname, name);
 	CROSS_FILENAME(overlayname);
+	if (IsHidden(overlayname)) {
+		DOS_SetError(DOSERR_FILE_NOT_FOUND);
+		return false;
+	}
 	//	char *fullname = dirCache.GetExpandNameAndNormaliseCase(newname);
 	if (!delete_native_file(overlayname)) {
 		//Unlink failed for some reason try finding it.
@@ -1049,6 +1091,10 @@ bool Overlay_Drive::GetFileAttr(const char* name, FatAttributeFlags* attr)
 	safe_strcpy(overlayname, overlaydir);
 	safe_strcat(overlayname, name);
 	CROSS_FILENAME(overlayname);
+	if (IsHidden(overlayname)) {
+		*attr = 0;
+		return false;
+	}
 
 	// Try to retrieve attributes
 	const auto result = local_drive_get_attributes(overlayname, *attr);
@@ -1071,6 +1117,10 @@ bool Overlay_Drive::SetFileAttr(const char* name, FatAttributeFlags attr)
 	safe_strcpy(overlayname, overlaydir);
 	safe_strcat(overlayname, name);
 	CROSS_FILENAME(overlayname);
+	if (IsHidden(overlayname)) {
+		DOS_SetError(DOSERR_FILE_NOT_FOUND);
+		return false;
+	}
 
 	const auto result = local_drive_set_attributes(overlayname, attr);
 	dirCache.CacheOut(overlayname);
@@ -1105,6 +1155,9 @@ void Overlay_Drive::add_special_file_to_disk(const char* dosname, const char* op
 	safe_strcpy(overlayname, overlaydir);
 	safe_strcat(overlayname, name.c_str());
 	CROSS_FILENAME(overlayname);
+	if (IsHidden(overlayname)) {
+		return;
+	}
 	FILE* f = fopen(overlayname,"wb+");
 	if (!f) {
 		Sync_leading_dirs(dosname);
@@ -1125,6 +1178,9 @@ void Overlay_Drive::remove_special_file_from_disk(const char* dosname, const cha
 	safe_strcpy(overlayname, overlaydir);
 	safe_strcat(overlayname, name.c_str());
 	CROSS_FILENAME(overlayname);
+	if (IsHidden(overlayname)) {
+		return;
+	}
 	if (!delete_native_file(overlayname)) {
 		LOG_ERR("DOS: Failed to remove overlay file '%s'", overlayname);
 	}
@@ -1239,6 +1295,9 @@ bool Overlay_Drive::FileExists(const char* name) {
 	safe_strcpy(overlayname, overlaydir);
 	safe_strcat(overlayname, name);
 	CROSS_FILENAME(overlayname);
+	if (IsHidden(overlayname)) {
+		return false;
+	}
 	struct stat temp_stat;
 	if(stat(overlayname,&temp_stat)==0 && (temp_stat.st_mode & S_IFDIR)==0) return true;
 	
@@ -1257,6 +1316,11 @@ bool Overlay_Drive::Rename(const char * oldname, const char * newname) {
 	//if oldname is on base => copy file to overlay with new name and mark old file as deleted. 
 	//More advanced version. keep track of the file being renamed in order to detect that the file is being renamed back.
 
+	// Before the E_Exit below: a hidden source is not there for DOS.
+	if (OverlayHides(oldname) || OverlayHides(newname)) {
+		DOS_SetError(DOSERR_ACCESS_DENIED);
+		return false;
+	}
 	FatAttributeFlags attr = {};
 	if (!GetFileAttr(oldname, &attr)) {
 		E_Exit("rename, but source doesn't exist, should not happen %s",

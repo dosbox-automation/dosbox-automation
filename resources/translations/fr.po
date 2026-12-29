@@ -2734,7 +2734,7 @@ msgstr ""
 "Moteur de rendu pour la sortie graphique ('opengl' par défaut).\n"
 "Seul le moteur 'opengl' prend en charge les shaders et est donc l'option\n"
 "préférée. Le moteur 'texture' n'est fourni qu'en dernier recours pour\n"
-"des pilotes OpenGL 2.1+ bogués ou inexistants (extrêmement rare)."
+"des pilotes OpenGL 2.1+ bogués ou inexistants (extrêmement rare).\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -2800,7 +2800,7 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "CONFIG_FULLSCREEN_MODE"
 msgid "Set fullscreen mode ('standard' by default). Possible values:\n"
-msgstr "Définissez le mode plein écran ('standard' par défaut) :"
+msgstr "Définissez le mode plein écran ('standard' par défaut) :\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -2810,7 +2810,7 @@ msgid ""
 "                      (default).\n"
 msgstr ""
 "  standard:           Utilise le mode plein écran standard de votre système\n"
-"                     d'exploitation (par défaut)."
+"                     d'exploitation (par défaut).\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -3625,7 +3625,7 @@ msgstr ""
 "high       |        oui         |            oui\n"
 "low        |        non         |            oui\n"
 "quiet      |        non         |            non\n"
-"auto       | 'low' si exec ou dir sont utilisés, sinon 'high'\n"
+"auto       | 'low' si exec ou dir sont utilisés, sinon 'high'"
 
 #: src/config/setup.cpp:262
 #, c-format, no-wrap
@@ -3849,7 +3849,7 @@ msgstr ""
 "                      d'aspect arbitraires (ex : etirer les jeux DOS en plein\n"
 "                      écran sur des affichages 16:9) et pour émuler les\n"
 "                      controles d'etirement horizontal et vertical des\n"
-"                      moniteurs CRT.\n"
+"                      moniteurs CRT."
 
 #: src/config/setup.cpp:262
 #, c-format, no-wrap
@@ -3984,7 +3984,7 @@ msgid ""
 msgstr ""
 "Sélectionne la palette par défaut pour l'affichage monochrome.\n"
 "Fonctionne seulement lors de l'émulation hercules ou cga_mono.\n"
-"Vous pouvez aussi faire défiler les couleurs disponibles avec F11.\n"
+"Vous pouvez aussi faire défiler les couleurs disponibles avec F11."
 
 #: src/config/setup.cpp:262
 #, c-format, no-wrap
@@ -4622,7 +4622,7 @@ msgid ""
 msgstr ""
 "Core CPU utilisé dans l'émulation. 'auto' bascule de 'normal' à 'dynamic'\n"
 "ic'est disponible et\n"
-"pproprié.\n"
+"pproprié."
 
 #: src/config/setup.cpp:262
 #, c-format, no-wrap
@@ -6009,7 +6009,7 @@ msgid ""
 "('port' by default). Possible values:\n"
 msgstr ""
 "Définit où les données MIDI de l'interface MPU-401 émulée sont envoyées\n"
-"'port' par défaut) :"
+"'port' par défaut) :\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6021,7 +6021,7 @@ msgid ""
 msgstr ""
 "  port:         Un port MIDI de l'interface MIDI du système hôte\n"
 "               (par défaut). Vous pouvez configurer le port à utiliser\n"
-"               avec le paramètre 'midiconfig'."
+"               avec le paramètre 'midiconfig'.\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6031,13 +6031,13 @@ msgid ""
 "                be specified with the 'midiconfig' setting.\n"
 msgstr ""
 "  coreaudio:    Le synthétiseur MIDI intégré de macOS. La SoundFont\n"
-"               à utiliser peut être spécifiée via 'midiconfig'."
+"               à utiliser peut être spécifiée via 'midiconfig'.\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
 msgctxt "CONFIGITEM_MIDIDEVICE_MT32"
 msgid "  mt32:         The internal Roland MT-32 synthesizer (see the [mt32] section).\n"
-msgstr "  mt32:         Le synthétiseur Roland MT-32 interne (voir la section [mt32])."
+msgstr "  mt32:         Le synthétiseur Roland MT-32 interne (voir la section [mt32]).\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6049,7 +6049,7 @@ msgid ""
 msgstr ""
 "  soundcanvas:  Le synthétiseur Roland SC-55 interne (nécessite un\n"
 "               plugin audio CLAP implémentant Sound Canvas ;\n"
-"               voir la section [soundcanvas])."
+"               voir la section [soundcanvas]).\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6061,7 +6061,7 @@ msgid ""
 msgstr ""
 "  fluidsynth:   Le synthétiseur MIDI FluidSynth interne (lecteur de\n"
 "               SoundFont) (nécessite la bibliothèque dynamique\n"
-"               FluidSynth ; voir la section [fluidsynth])."
+"               FluidSynth ; voir la section [fluidsynth]).\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6079,7 +6079,7 @@ msgstr ""
 "Options de configuration pour le périphérique MIDI sélectionné\n"
 "\n"
 "on défini par défaut).\n"
-"Notes :"
+"Notes :\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6093,7 +6093,7 @@ msgstr ""
 "  - Avec 'mididevice = port', trouvez l'ID ou le nom du port MIDI à utiliser\n"
 "   avec la commande DOS 'MIXER /LISTMIDI', puis indiquez soit l'ID, soit\n"
 "   une sous-chaîne du nom (ex. pour utiliser le port \"loopMIDI Port A\"\n"
-"   d'ID 2, utilisez 'midiconfig = 2' ou 'midiconfig = port a')."
+"   d'ID 2, utilisez 'midiconfig = 2' ou 'midiconfig = port a').\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6103,7 +6103,7 @@ msgid ""
 "    to use. You must use the absolute path of the SoundFont file.\n"
 msgstr ""
 "  - Avec 'mididevice = coreaudio', ce paramètre indique la SoundFont\n"
-"   à utiliser. Vous devez fournir le chemin absolu du fichier SoundFont."
+"   à utiliser. Vous devez fournir le chemin absolu du fichier SoundFont.\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6115,7 +6115,7 @@ msgid ""
 msgstr ""
 "  - Avec 'mididevice = port', utilisez la commande Linux 'aconnect -l' pour\n"
 "   lister tous les ports MIDI ouverts et en choisir un\n"
-"   (ex. 'midiconfig = 14:0' pour le client séquenceur 14, port 0)."
+"   (ex. 'midiconfig = 14:0' pour le client séquenceur 14, port 0).\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -6125,7 +6125,7 @@ msgid ""
 "    ('mididevice = fluidsynth', 'mt32', or 'soundcanvas').\n"
 msgstr ""
 "  - Ce paramètre n'a aucun effet lorsque vous utilisez les synthétiseurs\n"
-"   internes ('mididevice = fluidsynth', 'mt32' ou 'soundcanvas')."
+"   internes ('mididevice = fluidsynth', 'mt32' ou 'soundcanvas').\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -7373,7 +7373,7 @@ msgstr ""
 "ajeure.mineure.\n"
 "\n"
 " nombre seul est traité comme version majeure.\n"
-"es réglages courants sont 3.3, 5.0, 6.22 et 7.1.\n"
+"es réglages courants sont 3.3, 5.0, 6.22 et 7.1."
 
 #: src/config/setup.cpp:262
 #, c-format, no-wrap
@@ -7709,7 +7709,7 @@ msgid ""
 "[color=white]Additional config files:[reset]\n"
 "  "
 msgstr ""
-"Fichiers de configuration additionnels:\n"
+"\nFichiers de configuration additionnels:"
 
 #: src/dos/programs.cpp:970
 #, c-format, no-wrap
@@ -8339,7 +8339,7 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "PROGRAM_BOOT_UNABLE"
 msgid "Unable to boot off of drive %c.\n"
-msgstr "Impossible de démarrer à partir du lecteur %c"
+msgstr "Impossible de démarrer à partir du lecteur %c\n"
 
 #: src/dos/programs/boot.cpp:565
 #, c-format, no-wrap
@@ -8359,7 +8359,7 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "PROGRAM_BOOT_IMAGE_NOT_OPEN"
 msgid "Cannot open %s\n"
-msgstr "Ne peut pas ouvrir %s"
+msgstr "Ne peut pas ouvrir %s\n"
 
 #: src/dos/programs/boot.cpp:568
 #, c-format, no-wrap
@@ -8372,19 +8372,19 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "PROGRAM_BOOT_CART_WO_PCJR"
 msgid "PCjr cartridge found, but machine is not PCjr.\n"
-msgstr "Cartouche PCjr trouvée, mais la machine n'est pas un PCjr"
+msgstr "Cartouche PCjr trouvée, mais la machine n'est pas un PCjr\n"
 
 #: src/dos/programs/boot.cpp:570
 #, c-format, no-wrap
 msgctxt "PROGRAM_BOOT_CART_LIST_CMDS"
 msgid "Available PCjr cartridge commands: %s\n"
-msgstr "Cartouche de commandes PCjr disponible :%s"
+msgstr "Cartouche de commandes PCjr disponible :%s\n"
 
 #: src/dos/programs/boot.cpp:571
 #, c-format, no-wrap
 msgctxt "PROGRAM_BOOT_CART_NO_CMDS"
 msgid "No PCjr cartridge commands found.\n"
-msgstr "Pas de cartouche PCjr de commande trouvée"
+msgstr "Pas de cartouche PCjr de commande trouvée\n"
 
 #: src/dos/programs/clip.cpp:88
 #, c-format, no-wrap
@@ -10670,7 +10670,7 @@ msgid ""
 "drive. No mixing of relative and absolute paths.\n"
 msgstr ""
 "La redirection doit être spécifiée en utilisant le même adressage que le disque\n"
-"sous-jacent. Pas de mélange de chemins relatifs et absolus."
+"sous-jacent. Pas de mélange de chemins relatifs et absolus.\n"
 
 #: src/dos/programs/mount.cpp:1183
 #, c-format, no-wrap
@@ -10894,14 +10894,14 @@ msgctxt "PROGRAM_MOUSE_PORT_SELECTION"
 msgid "Mouse port selection not supported, driver always uses the host mouse."
 msgstr ""
 "Sélection de port non prise en charge, le pilote utilise toujours la souris\n"
-"hôte.\n"
+"hôte."
 
 #: src/dos/programs/mouse.cpp:192
 #, c-format, no-wrap
 msgctxt "PROGRAM_MOUSE_HARDWARE_CURSOR"
 msgid "Hardware mouse cursor not supported."
 msgstr ""
-"Curseur matériel de souris non pris en charge.\n"
+"Curseur matériel de souris non pris en charge."
 
 #: src/dos/programs/mouse.cpp:194
 #, c-format, no-wrap
@@ -11696,7 +11696,7 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "SHELL_ILLEGAL_FILE_NAME"
 msgid "Illegal filename.\n"
-msgstr "Nom de fichier illégal."
+msgstr "Nom de fichier illégal.\n"
 
 #: src/shell/shell.cpp:557
 #, c-format, no-wrap
@@ -11709,7 +11709,7 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "SHELL_ILLEGAL_SWITCH_COMBO"
 msgid "Illegal switch combination.\n"
-msgstr "Combinaison d'options illégale."
+msgstr "Combinaison d'options illégale.\n"
 
 #: src/shell/shell.cpp:559
 #, c-format, no-wrap
@@ -11722,13 +11722,13 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "SHELL_TOO_MANY_PARAMETERS"
 msgid "Too many parameters.\n"
-msgstr "Trop de paramètres."
+msgstr "Trop de paramètres.\n"
 
 #: src/shell/shell.cpp:561
 #, c-format, no-wrap
 msgctxt "SHELL_EXPECTED_FILE_NOT_DIR"
 msgid "Expected a file, not a directory.\n"
-msgstr "Fichier attendu, pas un répertoire."
+msgstr "Fichier attendu, pas un répertoire.\n"
 
 #: src/shell/shell.cpp:562
 #, c-format, no-wrap
@@ -11776,31 +11776,31 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "SHELL_DIRECTORY_NOT_FOUND"
 msgid "Directory not found - '%s'\n"
-msgstr "Répertoire introuvable - '%s'"
+msgstr "Répertoire introuvable - '%s'\n"
 
 #: src/shell/shell.cpp:569
 #, c-format, no-wrap
 msgctxt "SHELL_NO_SUBDIRS_TO_DISPLAY"
 msgid "No subdirectories to display.\n"
-msgstr "Aucun sous-répertoire à afficher."
+msgstr "Aucun sous-répertoire à afficher.\n"
 
 #: src/shell/shell.cpp:570
 #, c-format, no-wrap
 msgctxt "SHELL_NO_FILES_SUBDIRS_TO_DISPLAY"
 msgid "No files or subdirectories to display.\n"
-msgstr "Aucun fichier ou sous-répertoire à afficher."
+msgstr "Aucun fichier ou sous-répertoire à afficher.\n"
 
 #: src/shell/shell.cpp:571
 #, c-format, no-wrap
 msgctxt "SHELL_READ_ERROR"
 msgid "Error reading file - '%s'\n"
-msgstr "Erreur de lecture du fichier - '%s'"
+msgstr "Erreur de lecture du fichier - '%s'\n"
 
 #: src/shell/shell.cpp:572
 #, c-format, no-wrap
 msgctxt "SHELL_WRITE_ERROR"
 msgid "Error writing file - '%s'\n"
-msgstr "Erreur d'écriture du fichier - '%s'"
+msgstr "Erreur d'écriture du fichier - '%s'\n"
 
 #: src/shell/shell.cpp:573
 #, c-format, no-wrap
@@ -12275,7 +12275,7 @@ msgid ""
 msgstr ""
 "SUBST a échoué. Vous avez fait une erreur dans votre ligne de commande ou\n"
 "lecteur cible est déjà utilisé.\n"
-"Il n'est possible d'utiliser SUBST que sur les lecteurs locaux.\n"
+"Il n'est possible d'utiliser SUBST que sur les lecteurs locaux."
 
 #: src/shell/shell.cpp:713
 #, c-format, no-wrap
@@ -13454,7 +13454,7 @@ msgstr ""
 #, c-format, no-wrap
 msgctxt "SHELL_CMD_VOL_HELP"
 msgid "Display the disk volume and serial number, if they exist.\n"
-msgstr "Affiche l'étiquette de volume du disque."
+msgstr "Affiche l'étiquette de volume du disque.\n"
 
 #: src/shell/shell.cpp:1198
 #, c-format, no-wrap

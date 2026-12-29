@@ -95,8 +95,9 @@ TEST(ArchiveTree, ARootPathMakesThatDirectoryTheRoot)
 	EXPECT_FALSE(ArchiveTree::Build(Game(), "GAME\\DOOM.EXE", &error));
 }
 
-// Staging's automount layout: drives/<letter> and at most confs beside it.
-TEST(ArchiveTree, TheAutomountLayoutIsDrivesAndConfsOnly)
+// Staging's automount layout as the command line's start follows it: a
+// drives/<letter> folder at the root, letters a to y, whatever lies beside.
+TEST(ArchiveTree, TheAutomountLayoutIsADriveLetterFolderUnderDrives)
 {
 	EXPECT_TRUE(IsAutomountLayout(
 	        {Dir(0, "drives", "DRIVES"),
@@ -105,10 +106,22 @@ TEST(ArchiveTree, TheAutomountLayoutIsDrivesAndConfsOnly)
 	         File(3, "dosbox.conf", "DOSBOX.CON", 1)}));
 	EXPECT_TRUE(IsAutomountLayout(
 	        {File(0, "DRIVES/C/GAME.EXE", "DRIVES\\C\\GAME.EXE", 1)}));
-	EXPECT_FALSE(IsAutomountLayout(
+	EXPECT_TRUE(IsAutomountLayout(
 	        {File(0, "drives/c/game.exe", "DRIVES\\C\\GAME.EXE", 1),
 	         File(1, "game.exe", "GAME.EXE", 1)}));
+	EXPECT_TRUE(IsAutomountLayout({Dir(0, "drives/d/", "DRIVES\\D")}));
 	EXPECT_FALSE(IsAutomountLayout({File(0, "drives", "DRIVES", 1)}));
+	EXPECT_FALSE(IsAutomountLayout({File(0, "drives/c", "DRIVES\\C", 1)}));
+	EXPECT_FALSE(IsAutomountLayout(
+	        {File(0, "drives/readme.txt", "DRIVES\\README.TXT", 1)}));
+	EXPECT_FALSE(
+	        IsAutomountLayout({File(0, "drives/c.conf", "DRIVES\\C.CON", 1)}));
+	EXPECT_FALSE(IsAutomountLayout(
+	        {File(0, "drives/z/x.exe", "DRIVES\\Z\\X.EXE", 1)}));
+	EXPECT_FALSE(IsAutomountLayout(
+	        {File(0, "drives/cd/x.exe", "DRIVES\\CD\\X.EXE", 1)}));
+	EXPECT_FALSE(IsAutomountLayout(
+	        {File(0, "kq4/drives/c/x.exe", "KQ4\\DRIVES\\C\\X.EXE", 1)}));
 	EXPECT_FALSE(IsAutomountLayout({File(0, "dosbox.conf", "DOSBOX.CON", 1)}));
 	EXPECT_FALSE(IsAutomountLayout(
 	        {Dir(0, "x", "X"), File(1, "x/dosbox.conf", "X\\DOSBOX.CON", 1)}));

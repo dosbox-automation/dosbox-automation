@@ -3,14 +3,13 @@
 //
 #include "misc/child_process.h"
 
+#include <algorithm>
+#include <string_view>
+
+#if !defined(WIN32)
 #include <SDL3/SDL.h>
 
-#include <algorithm>
 #include <cerrno>
-
-#if defined(WIN32)
-#include <windows.h>
-#else
 #include <cstring>
 #include <fcntl.h>
 #include <poll.h>
@@ -24,6 +23,82 @@
 CHECK_NARROWING();
 
 using Clock = std::chrono::steady_clock;
+
+static void append_quoted_argument(std::string& line, const std::string_view arg)
+{
+	line += '"';
+	size_t backslashes = 0;
+	for (const char c : arg) {
+		if (c == '\\') {
+			++backslashes;
+			continue;
+		}
+		// Backslashes count as escapes only in front of a quote.
+		line.append(c == '"' ? backslashes * 2 + 1 : backslashes, '\\');
+		line += c;
+		backslashes = 0;
+	}
+	line.append(backslashes * 2, '\\');
+	line += '"';
+}
+
+std::optional<std::string> WindowsCommandLine(const std::vector<std::string>& argv)
+{
+	constexpr auto Nul = std::string_view("\0", 1);
+	if (argv.empty() || argv.front().find('"') != std::string::npos) {
+		return {};
+	}
+	for (const auto& arg : argv) {
+		if (arg.find(Nul) != std::string::npos) {
+			return {};
+		}
+	}
+	// Bare where the parser reads the text unchanged: cmd.exe parses its
+	// own line and takes a quoted "/c" for no switch. The program name is
+	// read without escapes, so it only ever gets the two quotes.
+	const auto needs_quotes = [](const std::string& text) {
+		return text.empty() ||
+		       text.find_first_of(" \t\n\v\"") != std::string::npos;
+	};
+	auto line = needs_quotes(argv.front()) ? '"' + argv.front() + '"'
+	                                       : argv.front();
+	for (size_t i = 1; i < argv.size(); ++i) {
+		line += ' ';
+		if (needs_quotes(argv[i])) {
+			append_quoted_argument(line, argv[i]);
+		} else {
+			line += argv[i];
+		}
+	}
+	return line;
+}
+
+bool ChildProcess::ReadExact(uint8_t* out, const size_t size,
+                             const Clock::time_point deadline, bool* timed_out)
+{
+	*timed_out  = false;
+	size_t done = 0;
+	while (done < size) {
+		size_t got       = 0;
+		const auto state = ReadSome(out + done, size - done, got);
+		if (state == ReadState::Data) {
+			done += got;
+			continue;
+		}
+		if (state == ReadState::Closed) {
+			return false;
+		}
+		const auto now = Clock::now();
+		if (now >= deadline) {
+			Kill();
+			*timed_out = true;
+			return false;
+		}
+		WaitReadable(std::chrono::duration_cast<std::chrono::milliseconds>(
+		        deadline - now));
+	}
+	return true;
+}
 
 #if !defined(WIN32)
 // A write to a helper that died answers EPIPE instead of raising SIGPIPE;
@@ -42,11 +117,10 @@ static bool would_block(const int error)
 	return error == EAGAIN || error == EWOULDBLOCK;
 #endif
 }
-#endif
 
-std::unique_ptr<ChildProcess> ChildProcess::Start(const std::vector<std::string>& argv,
-                                                  std::string* detail,
-                                                  const StdinKind stdin_kind)
+std::unique_ptr<ChildProcess> ChildProcess::Start(
+        const std::vector<std::string>& argv, std::string* detail,
+        const StdinKind stdin_kind, const std::vector<void*>& /*inherit*/)
 {
 	auto fail = [detail](const std::string& why) {
 		if (detail) {
@@ -68,7 +142,6 @@ std::unique_ptr<ChildProcess> ChildProcess::Start(const std::vector<std::string>
 	SDL_SetPointerProperty(props,
 	                       SDL_PROP_PROCESS_CREATE_ARGS_POINTER,
 	                       const_cast<char**>(args.data()));
-#if !defined(WIN32)
 	int pair[2]             = {-1, -1};
 	SDL_IOStream* child_end = nullptr;
 	if (stdin_kind == StdinKind::Socket) {
@@ -107,9 +180,7 @@ std::unique_ptr<ChildProcess> ChildProcess::Start(const std::vector<std::string>
 		SDL_SetPointerProperty(props,
 		                       SDL_PROP_PROCESS_CREATE_STDIN_POINTER,
 		                       child_end);
-	} else
-#endif
-	{
+	} else {
 		SDL_SetNumberProperty(props,
 		                      SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,
 		                      SDL_PROCESS_STDIO_APP);
@@ -122,7 +193,6 @@ std::unique_ptr<ChildProcess> ChildProcess::Start(const std::vector<std::string>
 	                      SDL_PROCESS_STDIO_INHERITED);
 	auto* process = SDL_CreateProcessWithProperties(props);
 	SDL_DestroyProperties(props);
-#if !defined(WIN32)
 	if (child_end) {
 		SDL_CloseIO(child_end); // the child holds its own stdin now
 		close(pair[1]);
@@ -130,16 +200,12 @@ std::unique_ptr<ChildProcess> ChildProcess::Start(const std::vector<std::string>
 			close(pair[0]);
 		}
 	}
-#else
-	(void)stdin_kind;
-#endif
 	if (!process) {
 		return fail(SDL_GetError());
 	}
 
 	auto child     = std::unique_ptr<ChildProcess>(new ChildProcess());
 	child->process = process;
-#if !defined(WIN32)
 	if (stdin_kind == StdinKind::Socket) {
 		child->input_fd = pair[0];
 		fcntl(child->input_fd,
@@ -152,27 +218,12 @@ std::unique_ptr<ChildProcess> ChildProcess::Start(const std::vector<std::string>
 	if ((!child->input && child->input_fd < 0) || !output) {
 		return fail("the child started without pipes");
 	}
-#else
-	child->input = SDL_GetProcessInput(process);
-	auto* output = SDL_GetProcessOutput(process);
-	if (!child->input || !output) {
-		return fail("the child started without pipes");
-	}
-#endif
 	const auto io_props = SDL_GetIOProperties(output);
-#if defined(WIN32)
-	child->output_handle = SDL_GetPointerProperty(
-	        io_props, SDL_PROP_IOSTREAM_WINDOWS_HANDLE_POINTER, nullptr);
-	if (!child->output_handle) {
-		return fail("the child's stdout has no handle");
-	}
-#else
-	child->output_fd = static_cast<int>(SDL_GetNumberProperty(
-	        io_props, SDL_PROP_IOSTREAM_FILE_DESCRIPTOR_NUMBER, -1));
+	child->output_fd    = static_cast<int>(SDL_GetNumberProperty(
+                io_props, SDL_PROP_IOSTREAM_FILE_DESCRIPTOR_NUMBER, -1));
 	if (child->output_fd < 0) {
 		return fail("the child's stdout has no descriptor");
 	}
-#endif
 	return child;
 }
 
@@ -184,23 +235,19 @@ ChildProcess::~ChildProcess()
 	if (IsAlive()) {
 		Kill();
 	}
-#if !defined(WIN32)
 	if (input_fd >= 0) {
 		close(input_fd);
 	}
-#endif
 	// Also closes both streams, which belong to the process.
 	SDL_DestroyProcess(process);
 }
 
 bool ChildProcess::Write(const std::span<const uint8_t> bytes)
 {
-	// A full pipe writes short, not-ready or (Windows) partial; only an
-	// error or the deadline means a dead child. No flush: on Windows it
-	// waits for the reader.
+	// A full pipe writes short or not-ready; only an error or the deadline
+	// means a dead child.
 	const auto deadline = Clock::now() + std::chrono::seconds(5);
 	size_t done         = 0;
-#if !defined(WIN32)
 	if (input_fd >= 0) {
 		while (done < bytes.size()) {
 			const auto n = send(input_fd,
@@ -222,7 +269,6 @@ bool ChildProcess::Write(const std::span<const uint8_t> bytes)
 		}
 		return true;
 	}
-#endif
 	while (done < bytes.size()) {
 		const auto n = SDL_WriteIO(input,
 		                           bytes.data() + done,
@@ -246,11 +292,6 @@ bool ChildProcess::Write(const std::span<const uint8_t> bytes)
 bool ChildProcess::WriteWithDescriptor(const int fd,
                                        const std::span<const uint8_t> bytes)
 {
-#if defined(WIN32)
-	(void)fd;
-	(void)bytes;
-	return false;
-#else
 	if (input_fd < 0 || fd < 0 || bytes.empty()) {
 		return false;
 	}
@@ -285,27 +326,12 @@ bool ChildProcess::WriteWithDescriptor(const int fd,
 	// The descriptor rides with the first bytes; a short send leaves
 	// the rest as ordinary data.
 	return Write(bytes.subspan(static_cast<size_t>(sent)));
-#endif
 }
 
 ChildProcess::ReadState ChildProcess::ReadSome(uint8_t* out, const size_t size,
                                                size_t& got)
 {
 	got = 0;
-#if defined(WIN32)
-	DWORD n        = 0;
-	const auto ask = static_cast<DWORD>(std::min<size_t>(size, 1u << 30));
-	if (!ReadFile(static_cast<HANDLE>(output_handle), out, ask, &n, nullptr)) {
-		return GetLastError() == ERROR_NO_DATA ? ReadState::NotReady
-		                                       : ReadState::Closed;
-	}
-	if (n == 0) {
-		// A PIPE_NOWAIT pipe with no data may also succeed with nothing.
-		return ReadState::NotReady;
-	}
-	got = n;
-	return ReadState::Data;
-#else
 	for (;;) {
 		const auto n = read(output_fd, out, size);
 		if (n > 0) {
@@ -320,50 +346,16 @@ ChildProcess::ReadState ChildProcess::ReadSome(uint8_t* out, const size_t size,
 		}
 		return would_block(errno) ? ReadState::NotReady : ReadState::Closed;
 	}
-#endif
 }
 
 void ChildProcess::WaitReadable(const std::chrono::milliseconds budget)
 {
-#if defined(WIN32)
-	// Anonymous pipes cannot be waited on; poll every millisecond.
-	(void)budget;
-	SDL_Delay(1);
-#else
 	auto pfd           = pollfd{};
 	pfd.fd             = output_fd;
 	pfd.events         = POLLIN;
 	const auto wait_ms = static_cast<int>(
 	        std::clamp<int64_t>(budget.count(), 0, 1000));
 	poll(&pfd, 1, wait_ms);
-#endif
-}
-
-bool ChildProcess::ReadExact(uint8_t* out, const size_t size,
-                             const Clock::time_point deadline, bool* timed_out)
-{
-	*timed_out  = false;
-	size_t done = 0;
-	while (done < size) {
-		size_t got       = 0;
-		const auto state = ReadSome(out + done, size - done, got);
-		if (state == ReadState::Data) {
-			done += got;
-			continue;
-		}
-		if (state == ReadState::Closed) {
-			return false;
-		}
-		const auto now = Clock::now();
-		if (now >= deadline) {
-			Kill();
-			*timed_out = true;
-			return false;
-		}
-		WaitReadable(std::chrono::duration_cast<std::chrono::milliseconds>(
-		        deadline - now));
-	}
-	return true;
 }
 
 bool ChildProcess::IsAlive()
@@ -389,3 +381,4 @@ void ChildProcess::Kill()
 	SDL_KillProcess(process, true);
 	SDL_WaitProcess(process, true, nullptr);
 }
+#endif // !WIN32

@@ -89,6 +89,7 @@ add_executable(dosbox_tests
     command_line_tests.cpp
     config_help_tests.cpp
     dos_files_tests.cpp
+    dos_int21_subfunction_tests.cpp
     dos_settings_tests.cpp
     dos_io_delay_tests.cpp
     dos_keyboard_layout_setting_tests.cpp
@@ -146,6 +147,10 @@ add_executable(dosbox_tests
     string_utils_tests.cpp
     # stubs.cpp
     support_tests.cpp
+    dynlib_tests.cpp
+    engine_files_hidden_tests.cpp
+    drive_local_host_names_tests.cpp
+    exit_log_tests.cpp
     log_signals_tests.cpp
     test_home.cpp
     test_home.h
@@ -175,6 +180,8 @@ add_executable(dosbox_tests
     lua_api_tests.cpp
     script_validator_tests.cpp
     text_input_tests.cpp
+    timer_gate_tests.cpp
+    host_path_words_tests.cpp
     webserver_mem_search_tests.cpp
     webserver_freeze_tests.cpp
     guest_memory_tests.cpp
@@ -214,6 +221,7 @@ endif()
 target_link_libraries(dosbox_tests PRIVATE
     GTest::gmock_main
     dosboxcommon
+    exitlog
     lua
     nlohmann_json::nlohmann_json
     SDL3::Headers

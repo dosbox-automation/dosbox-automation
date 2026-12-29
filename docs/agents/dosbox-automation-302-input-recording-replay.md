@@ -91,6 +91,7 @@ Stop answers `{"event_count": 36, "duration_ms": 2108.0, "events": [...]}`.
 | `mouse_move` | `x_rel`, `y_rel`, `x_abs`, `y_abs` |
 | `mouse_button` | `button` (`left`, `right`, `middle`), `pressed` |
 | `mouse_wheel` | `delta` |
+| `delay` (from 0.86.0) | none: a pause. `{"delay_ms": 900}` without `type` is one too. 0.85.1 quits on that |
 | every type | `t` (ms since start, emulated time), `frame` (frames since start), or `delay_ms` (ms after the previous event) |
 
 A recorded event: `{"type": "key", "key": "KBD_e", "pressed": true, "t": 6.0, "frame": 1}`.
@@ -144,6 +145,8 @@ curl -s -H "$A" -X POST -H 'Content-Type: application/json' --data-binary @repla
 | 400 `Unknown field 'x' for mouse_move event. Allowed fields: ...` | a misspelled field |
 | 400 `Unknown event type: joystick` | a type not in the table |
 | 400 `Unknown key: ...`, `Unknown button: ...` | name not in the tables |
+| 400 `A key event needs 'key'. ...` | a key event without a key name |
+| 400 `A delay event needs 'delay_ms' or 't'` | `{"type": "delay"}` without a time |
 | 400 `'delay_ms' must not be negative`, `'t' must not be negative` | |
 | 409 `Replay already in progress` | a replay of the same kind runs |
 

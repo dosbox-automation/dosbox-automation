@@ -10,7 +10,9 @@ import json
 import struct
 import time
 from io import BytesIO
+from pathlib import Path
 
+import pytest
 from PIL import Image
 
 # ---------------------------------------------------------------------------
@@ -70,8 +72,9 @@ def test_dosbox_info_reports_binary_path(dosbox):
     assert r.status_code == 200
     data = r.json()
     assert "binary" in data
-    assert data["binary"].startswith("/")
-    assert "dosbox" in data["binary"].rsplit("/", 1)[-1]
+    binary = Path(data["binary"])
+    assert binary.is_absolute()
+    assert "dosbox" in binary.name
     # Not an AppImage run in the test environment
     assert "appimage" in data
     assert data["appimage"] is None
@@ -252,6 +255,30 @@ def test_input_delay_ms_relative_timing(dosbox):
     assert r.json()["events_scheduled"] == 4
 
 
+def _send_when_idle(dosbox, events, timeout_s=5.0):
+    deadline = time.monotonic() + timeout_s
+    while True:
+        r = dosbox.input_sequence(events)
+        if r.status_code != 409 or time.monotonic() > deadline:
+            return r
+        time.sleep(0.05)
+
+
+@pytest.mark.parametrize("pause", [
+    {"delay_ms": 600},
+    {"type": "delay", "delay_ms": 600},
+    {"t": 600},
+])
+def test_input_bare_delay_is_a_pause(dosbox, pause):
+    r = _send_when_idle(dosbox, [pause])
+    assert r.status_code == 200
+    assert r.json()["events_scheduled"] == 1
+    # The pause holds the sequence open, also as its last event
+    assert dosbox.input_sequence([]).status_code == 409
+    assert _send_when_idle(dosbox, []).status_code == 200
+    assert dosbox.status().status_code == 200
+
+
 def test_input_recording_fields_still_accepted(dosbox):
     # Recorded replays carry x_abs/y_abs metadata alongside the deltas;
     # they must keep replaying
@@ -282,6 +309,43 @@ def test_input_unknown_key(dosbox):
     r = dosbox.input_sequence([{"type": "key", "key": "KBD_NONEXISTENT"}])
     assert r.status_code == 400
     assert "KBD_NONEXISTENT" in r.json()["error"]
+
+
+@pytest.mark.parametrize("event", [
+    {"type": "key"},
+    {"type": "key", "delay_ms": 5},
+    {"pressed": True, "delay_ms": 5},
+    {"type": "key", "key": "KBD_NONE"},
+    {},
+])
+def test_input_key_event_without_a_key(dosbox, event):
+    # These were accepted and then ended the engine (ada-qpgf)
+    r = dosbox.input_sequence([event])
+    assert r.status_code == 400
+    assert "key" in r.json()["error"].lower()
+    time.sleep(0.2)
+    assert dosbox.status().status_code == 200
+
+
+def test_input_delay_event_needs_a_time(dosbox):
+    r = dosbox.input_sequence([{"type": "delay"}])
+    assert r.status_code == 400
+    assert "delay_ms" in r.json()["error"]
+
+
+def test_input_delay_event_takes_no_key(dosbox):
+    r = dosbox.input_sequence([
+        {"type": "delay", "delay_ms": 5, "key": "KBD_a"},
+    ])
+    assert r.status_code == 400
+    assert "'key'" in r.json()["error"]
+
+
+def test_input_misspelled_field_is_not_a_delay(dosbox):
+    r = dosbox.input_sequence([{"kye": "KBD_a", "delay_ms": 5}])
+    assert r.status_code == 400
+    assert "'kye'" in r.json()["error"]
+    assert "pressed" in r.json()["error"]
 
 
 def test_input_unknown_event_type(dosbox):
@@ -331,6 +395,136 @@ def test_input_negative_delay_rejected(dosbox):
         {"type": "key", "key": "KBD_a", "t": -5},
     ])
     assert r.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Memory freezes: removing one
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def two_freezes(dosbox):
+    dosbox.memory_freeze_clear()
+    for address in (0x9F000, 0x9F010):
+        assert dosbox.memory_freeze(address, 1, 1).status_code == 200
+    yield dosbox
+    dosbox.memory_freeze_clear()
+
+
+def _frozen(dosbox):
+    r = dosbox._get("/api/v1/memory/freeze")
+    assert r.status_code == 200
+    return sorted(f["address"] for f in r.json()["freezes"])
+
+
+@pytest.mark.parametrize("how", [
+    {"json": {"address": 0x9F000}},
+    {"params": {"address": str(0x9F000)}},
+    {"params": {"address": "0x9F000"}},
+])
+def test_freeze_delete_removes_only_the_named_one(two_freezes, how):
+    r = two_freezes.memory_freeze_delete(**how)
+    assert r.status_code == 200
+    assert r.json() == {"status": "removed", "address": 0x9F000}
+    assert _frozen(two_freezes) == [0x9F010]
+
+
+@pytest.mark.parametrize("params,status", [
+    ({"address": ""}, 400),
+    ({"address": "0x"}, 400),
+    ({"address": "-1"}, 400),
+    ({"address": "651264x"}, 400),
+    ({"address": "0x100000000"}, 400),
+    ({"addr": "651264"}, 400),
+    ({"address": "16"}, 404),
+])
+def test_freeze_delete_with_a_bad_query_keeps_all(two_freezes, params, status):
+    # A query parameter was ignored, and everything was cleared
+    r = two_freezes.memory_freeze_delete(params=params)
+    assert r.status_code == status
+    assert _frozen(two_freezes) == [0x9F000, 0x9F010]
+
+
+def test_freeze_delete_with_query_and_body_is_refused(two_freezes):
+    r = two_freezes.memory_freeze_delete(params={"address": "0x9F000"},
+                                         json={"address": 0x9F010})
+    assert r.status_code == 400
+    assert _frozen(two_freezes) == [0x9F000, 0x9F010]
+
+
+def test_freeze_delete_without_an_address_clears_all(two_freezes):
+    r = two_freezes.memory_freeze_delete()
+    assert r.status_code == 200
+    assert r.json()["status"] == "cleared"
+    assert _frozen(two_freezes) == []
+
+
+# Only a request without a body clears all; 0x9F000 is what the overflowing,
+# fractional and negative addresses below would land on if converted.
+@pytest.mark.parametrize("body", [
+    '{}',
+    '{"addr": 651264}',
+    '[651264]',
+    '651264',
+    'null',
+    'not json',
+    '{"address": 651264, "x": 1}',
+    '{"address": 4295618560}',
+    '{"address": 651264.9}',
+    '{"address": -4294316032}',
+    '{"address": true}',
+    '{"address": "651264"}',
+])
+def test_freeze_delete_with_a_bad_body_keeps_all(two_freezes, body):
+    r = two_freezes.memory_freeze_delete(
+        data=body, headers={"Content-Type": "application/json"})
+    assert r.status_code == 400, r.text
+    assert _frozen(two_freezes) == [0x9F000, 0x9F010]
+
+
+# requests drops a bare "?", so these go out as typed.
+@pytest.mark.parametrize("target", ["?", "?&", "?=5", "?address"])
+def test_freeze_delete_with_any_query_keeps_all(two_freezes, target):
+    import http.client
+    from urllib.parse import urlsplit
+
+    url = urlsplit(two_freezes.base_url)
+    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=10)
+    try:
+        conn.request("DELETE", "/api/v1/memory/freeze" + target,
+                     headers={"Authorization": two_freezes.session.headers["Authorization"]})
+        status = conn.getresponse().status
+    finally:
+        conn.close()
+    assert status == 400
+    assert _frozen(two_freezes) == [0x9F000, 0x9F010]
+
+
+def test_freeze_delete_with_a_form_keeps_all(two_freezes):
+    r = two_freezes.memory_freeze_delete(files={"address": (None, "651264")})
+    assert r.status_code == 400, r.text
+    assert _frozen(two_freezes) == [0x9F000, 0x9F010]
+
+
+@pytest.mark.parametrize("body", [
+    '{"address": 4295618560, "value": 1}',
+    '{"address": 651264.7, "value": 1}',
+    '{"address": -4294316032, "value": 1}',
+    '{"address": 651264, "value": 1.9}',
+    '{"address": 651264, "value": -1}',
+    '{"address": 651264, "value": 4294967296}',
+    '{"address": 651264, "value": 1, "width": 2.9}',
+    '{"address": 651264, "value": 1, "width": true}',
+    '[651264, 1]',
+])
+def test_freeze_post_with_a_bad_number_freezes_nothing(dosbox, body):
+    dosbox.memory_freeze_clear()
+    try:
+        r = dosbox._send("POST", "/api/v1/memory/freeze", data=body,
+                         headers={"Content-Type": "application/json"})
+        assert r.status_code == 400, r.text
+        assert _frozen(dosbox) == []
+    finally:
+        dosbox.memory_freeze_clear()
 
 
 # ---------------------------------------------------------------------------

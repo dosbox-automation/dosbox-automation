@@ -43,6 +43,7 @@
 //
 
 #include "mount_policy.h"
+#include "dos/archive/archive_helper_client.h"
 #include "dos/archive/cd_track.h"
 #include "dos/archive/descriptor.h"
 #include "dos/archive/member_path.h"
@@ -67,7 +68,9 @@
 #include <fstream>
 #include <sstream>
 #include <sys/stat.h>
+#include <system_error>
 
+#include "shell/host_path_words.h"
 #include "utils/checks.h"
 #include "utils/env_utils.h"
 
@@ -403,6 +406,11 @@ DriveConstructionHookFn drive_construction_hook = nullptr;
 static std::filesystem::path engine_drives_root   = {};
 static std::filesystem::path drives_root_override = {};
 
+static std::vector<std::filesystem::path> archive_folders = {};
+// lib beside the executable, every plugin folder and the served resources.
+static std::vector<std::filesystem::path> CodeFolders();
+static std::filesystem::path start_package                = {};
+
 static MountVerdict ValidateDirectoryMountImpl(
         const std::filesystem::path& raw_path,
         const std::filesystem::path& conf_anchor,
@@ -460,7 +468,7 @@ static MountVerdict ValidateDirectoryMountImpl(
 
 	// Before the roots: an allowed base above an engine folder must not
 	// open it.
-	if (IsUnderAnyRoot(*canonical, EngineFolders()) &&
+	if (IsUnderAnyRoot(*canonical, EngineClosedFolders()) &&
 	    (engine_drives_root.empty() ||
 	     !IsUnderAnyRoot(*canonical, {engine_drives_root}))) {
 		verdict.reason = DenyReason::EngineFolder;
@@ -534,7 +542,9 @@ static MountVerdict ValidateHostFilePath(
 	// counts as a root: a conf that can autoexec a MOUNT of any image
 	// cannot be given less authority than its own autoexec.
 	if (origin == MountOrigin::Api || IsInjectionPossible()) {
-		if (IsUnderAnyRoot(*canonical, EngineFolders())) {
+		if (IsUnderAnyRoot(*canonical, EngineClosedFolders()) &&
+		    (engine_drives_root.empty() ||
+		     !IsUnderAnyRoot(*canonical, {engine_drives_root}))) {
 			verdict.reason = DenyReason::EngineFolder;
 			return verdict;
 		}
@@ -547,6 +557,98 @@ static MountVerdict ValidateHostFilePath(
 		                 allowed_image_roots.end());
 
 		if (all_roots.empty() || !IsUnderAnyRoot(*canonical, all_roots)) {
+			verdict.reason = DenyReason::OutsideImageRoots;
+			return verdict;
+		}
+	}
+
+	verdict.allowed = true;
+	verdict.reason  = DenyReason::None;
+	return verdict;
+}
+
+MountVerdict ValidateNewFilePath(const std::filesystem::path& raw_path,
+                                 const MountOrigin origin,
+                                 const std::vector<std::filesystem::path>& allowed_image_roots,
+                                 const std::filesystem::path& conf_anchor)
+{
+	auto verdict = MountVerdict{};
+
+#if defined(WIN32)
+	if (HasWindowsReservedComponent(raw_path)) {
+		verdict.reason = DenyReason::ReservedDeviceName;
+		return verdict;
+	}
+	if (IsDeviceNamespacePath(raw_path.string())) {
+		verdict.reason = DenyReason::SystemPath;
+		return verdict;
+	}
+#endif
+
+	const auto name = raw_path.filename();
+	auto ec         = std::error_code();
+	const auto raw  = std::filesystem::absolute(raw_path, ec);
+	if (ec || name.empty() || name == "." || name == "..") {
+		verdict.reason = DenyReason::DoesNotResolve;
+		return verdict;
+	}
+	const auto folder = CanonicalizeExisting(raw.parent_path());
+	if (!folder) {
+		verdict.reason = DenyReason::DoesNotResolve;
+		return verdict;
+	}
+	const auto target = *folder / name;
+	verdict.resolved  = target;
+
+	if (HasSymlinkComponent(raw.parent_path())) {
+		verdict.reason = DenyReason::SymlinkComponent;
+		return verdict;
+	}
+	// A missing target sets ec too; only file_type::none is an error.
+	const auto status = std::filesystem::symlink_status(target, ec);
+	if (status.type() == std::filesystem::file_type::none) {
+		verdict.reason = DenyReason::DoesNotResolve;
+		return verdict;
+	}
+	if (std::filesystem::is_symlink(status)) {
+		verdict.reason = DenyReason::SymlinkComponent;
+		return verdict;
+	}
+	if (std::filesystem::exists(status) &&
+	    !std::filesystem::is_regular_file(status)) {
+		verdict.reason = DenyReason::NotRegularFile;
+		return verdict;
+	}
+
+	if (IsUnderSystemPath(target)) {
+		verdict.reason = DenyReason::SystemPath;
+		return verdict;
+	}
+	if (IsUnderAnyRoot(target, EngineClosedFolders()) ||
+	    DriveHiddenPaths(*folder).Hides(target)) {
+		verdict.reason = DenyReason::EngineFolder;
+		return verdict;
+	}
+	if (std::filesystem::is_regular_file(status)) {
+		if (!start_package.empty() && target == start_package) {
+			verdict.reason = DenyReason::StartPackage;
+			return verdict;
+		}
+		if (!ValidateDiskImageStructure(target)) {
+			verdict.reason = DenyReason::NotADiskImage;
+			return verdict;
+		}
+	}
+
+	if (origin == MountOrigin::Api || IsInjectionPossible()) {
+		auto all_roots = std::vector<std::filesystem::path>{};
+		if (!conf_anchor.empty()) {
+			all_roots.push_back(conf_anchor);
+		}
+		all_roots.insert(all_roots.end(),
+		                 allowed_image_roots.begin(),
+		                 allowed_image_roots.end());
+		if (!IsUnderAnyRoot(target, all_roots)) {
 			verdict.reason = DenyReason::OutsideImageRoots;
 			return verdict;
 		}
@@ -741,6 +843,7 @@ void InitPolicyConfig(const std::filesystem::path& primary_config_path,
 {
 	policy_paths       = ParsePolicyConfig(primary_config_path);
 	policy_initialized = true;
+	start_package.clear();
 
 	// An archive is a root of its own file only; a game folder also holds
 	// the images it mounts.
@@ -751,6 +854,8 @@ void InitPolicyConfig(const std::filesystem::path& primary_config_path,
 			policy_paths.allowed_image_roots.push_back(canonical);
 			if (std::filesystem::is_directory(canonical, ec)) {
 				policy_paths.allowed_bases.push_back(canonical);
+			} else {
+				start_package = canonical;
 			}
 		}
 	}
@@ -804,9 +909,16 @@ std::filesystem::path ConfAnchor()
 		program_folder = std::filesystem::weakly_canonical(get_config_dir(),
 		                                                   ec);
 	}
+	auto hidden_by_drives = CodeFolders();
+	for (const auto& folder : archive_folders) {
+		auto ec = std::error_code();
+		hidden_by_drives.push_back(
+		        std::filesystem::weakly_canonical(folder, ec));
+	}
 	return AnchorFor(control->anchor_config_path.parent_path(),
-	                 EngineFolders(),
-	                 program_folder);
+	                 EngineClosedFolders(),
+	                 program_folder,
+	                 hidden_by_drives);
 }
 
 std::vector<std::filesystem::path> EngineFolders()
@@ -824,7 +936,261 @@ std::vector<std::filesystem::path> EngineFolders()
 	}
 	add(get_data_dir());
 	add(get_cache_dir());
+	for (const auto& folder : archive_folders) {
+		add(folder);
+	}
 	return folders;
+}
+
+// The resource folder the webserver serves from, whole, unless resources
+// come from the working, config or program folder: then its two folders.
+static std::vector<std::filesystem::path> ServedResourceFolders()
+{
+	auto ec = std::error_code();
+	const auto web = std::filesystem::weakly_canonical(get_resource_path("webserver"),
+	                                                   ec);
+	if (ec || web.empty() || !web.has_parent_path()) {
+		return {};
+	}
+	const auto parent  = web.parent_path();
+	const auto is_user = [&](const std::filesystem::path& folder) {
+		auto same_ec = std::error_code();
+		return std::filesystem::equivalent(parent, folder, same_ec);
+	};
+	if (!is_user(std::filesystem::current_path(ec)) &&
+	    !is_user(get_config_dir()) && !is_user(get_executable_path())) {
+		return {parent};
+	}
+	auto folders     = std::vector<std::filesystem::path>{web};
+	const auto tools = std::filesystem::weakly_canonical(
+	        get_resource_path("webserver-tools"), ec);
+	if (!ec && !tools.empty()) {
+		folders.push_back(tools);
+	}
+	return folders;
+}
+
+static std::vector<std::filesystem::path> CodeFolders()
+{
+	auto folders = ServedResourceFolders();
+	auto code    = get_plugin_path_candidates();
+	code.push_back(get_executable_path() / "lib");
+	for (const auto& candidate : code) {
+		// weakly_canonical leaves a relative path that does not exist
+		// relative.
+		auto ec           = std::error_code();
+		const auto folder = std::filesystem::weakly_canonical(
+		        std::filesystem::absolute(candidate, ec), ec);
+		if (!ec && !folder.empty()) {
+			folders.push_back(folder);
+		}
+	}
+	return folders;
+}
+
+std::vector<std::filesystem::path> EngineClosedFolders()
+{
+	auto folders     = EngineFolders();
+	auto ec          = std::error_code();
+	const auto token = std::filesystem::weakly_canonical(
+	        get_config_dir() / DefaultWebserverDir, ec);
+	if (!ec && !token.empty()) {
+		folders.push_back(token);
+	}
+	for (const auto& folder : CodeFolders()) {
+		folders.push_back(folder);
+	}
+	return folders;
+}
+
+bool OverlayFolderReachesEngineFiles(const std::filesystem::path& overlay_dir)
+{
+	const auto canonical = CanonicalizeExisting(overlay_dir);
+	if (!canonical) {
+		return true;
+	}
+	if (!HiddenBelow(*canonical).IsEmpty()) {
+		return true;
+	}
+	return IsUnderAnyRoot(*canonical, EngineClosedFolders());
+}
+
+void SetArchiveFolders(std::vector<std::filesystem::path> folders)
+{
+	archive_folders = std::move(folders);
+}
+
+namespace {
+
+// weakly_canonical keeps a trailing separator; the comparisons do not.
+std::string ComparablePath(const std::filesystem::path& path)
+{
+	auto ec        = std::error_code();
+	auto canonical = std::filesystem::weakly_canonical(path, ec);
+	if (ec) {
+		return {};
+	}
+	if (canonical.has_parent_path() && canonical.filename().empty()) {
+		canonical = canonical.parent_path();
+	}
+	auto text = std::string();
+	try {
+		text = ArchiveMount::PathToUtf8(canonical);
+	} catch (const std::system_error&) {
+		// An unpaired surrogate; callers hide what they cannot compare.
+		return {};
+	}
+#if defined(WIN32) || defined(__APPLE__)
+	// Mostly case-insensitive volumes: hiding too much is the safe side.
+	std::transform(text.begin(), text.end(), text.begin(), [](const unsigned char c) {
+		return static_cast<char>(std::tolower(c));
+	});
+#endif
+	return text;
+}
+
+// What a host loads as code: .dll, .dylib, .so and versioned .so.N.
+bool IsLoadableLibraryName(const std::filesystem::path& name)
+{
+	auto text = std::string();
+	try {
+		text = ArchiveMount::PathToUtf8(name);
+	} catch (const std::system_error&) {
+		return true;
+	}
+	std::transform(text.begin(), text.end(), text.begin(), [](const unsigned char c) {
+		return static_cast<char>(std::tolower(c));
+	});
+	return text.ends_with(".dll") || text.ends_with(".dylib") ||
+	       text.ends_with(".so") || text.find(".so.") != std::string::npos;
+}
+
+} // namespace
+
+bool HiddenPaths::IsEmpty() const
+{
+	return folders.empty() && files.empty() && code_in.empty();
+}
+
+bool HiddenPaths::Hides(const std::filesystem::path& host_path) const
+{
+	if (IsEmpty()) {
+		return false;
+	}
+	// weakly_canonical keeps a link whose target is missing as it stands.
+	auto ec = std::error_code();
+	if (std::filesystem::is_symlink(std::filesystem::symlink_status(host_path, ec)) &&
+	    !std::filesystem::exists(host_path, ec)) {
+		return true;
+	}
+	const auto path = ComparablePath(host_path);
+	if (path.empty()) {
+		return true;
+	}
+	const auto below = [&](const auto& folder) {
+		return PathIsAtOrBelow(path, ArchiveMount::PathToUtf8(folder));
+	};
+	const auto equal = [&](const auto& file) {
+		return PathEquals(path, ArchiveMount::PathToUtf8(file));
+	};
+	const auto library = [&](const auto& folder) {
+		const auto stored = ArchiveMount::PathFromUtf8(path);
+		return stored && IsLoadableLibraryName(stored->filename()) &&
+		       PathEquals(ArchiveMount::PathToUtf8(stored->parent_path()),
+		                  ArchiveMount::PathToUtf8(folder));
+	};
+	return std::any_of(folders.begin(), folders.end(), below) ||
+	       std::any_of(files.begin(), files.end(), equal) ||
+	       std::any_of(code_in.begin(), code_in.end(), library);
+}
+
+bool HiddenPaths::HoldsAny(const std::filesystem::path& host_path) const
+{
+	if (IsEmpty()) {
+		return false;
+	}
+	const auto path = ComparablePath(host_path);
+	if (path.empty()) {
+		return true;
+	}
+	const auto inside = [&](const auto& entry) {
+		return PathIsAtOrBelow(ArchiveMount::PathToUtf8(entry), path);
+	};
+	return std::any_of(folders.begin(), folders.end(), inside) ||
+	       std::any_of(files.begin(), files.end(), inside) ||
+	       std::any_of(code_in.begin(), code_in.end(), inside);
+}
+
+HiddenPaths HiddenBelow(const std::filesystem::path& drive_root)
+{
+	auto hidden     = HiddenPaths{};
+	const auto root = ComparablePath(drive_root);
+	if (root.empty()) {
+		return hidden;
+	}
+	const auto below = [&root](const std::string& path) {
+		return !path.empty() && !PathEquals(path, root) &&
+		       PathIsAtOrBelow(path, root);
+	};
+	for (const auto& folder : EngineClosedFolders()) {
+		if (const auto path = ComparablePath(folder); below(path)) {
+			if (auto stored = ArchiveMount::PathFromUtf8(path)) {
+				hidden.folders.push_back(std::move(*stored));
+			}
+		}
+	}
+	for (const auto& file :
+	     {get_primary_config_path(),
+	      get_executable_file(),
+	      ArchiveMount::ArchiveHelperClient::DefaultHelperPath()}) {
+		if (const auto path = ComparablePath(file); below(path)) {
+			if (auto stored = ArchiveMount::PathFromUtf8(path)) {
+				hidden.files.push_back(std::move(*stored));
+			}
+		}
+	}
+	return hidden;
+}
+
+HiddenPaths DriveHiddenPaths(const std::filesystem::path& drive_root)
+{
+	auto hidden     = HiddenPaths{};
+	const auto root = ComparablePath(drive_root);
+	const auto keep = [](std::vector<std::filesystem::path>& list,
+	                     const std::string& path) {
+		if (auto stored = ArchiveMount::PathFromUtf8(path)) {
+			list.push_back(std::move(*stored));
+		}
+	};
+	for (const auto& folder : EngineClosedFolders()) {
+		const auto path = ComparablePath(folder);
+		if (!path.empty() && (root.empty() || !PathIsAtOrBelow(root, path))) {
+			keep(hidden.folders, path);
+		}
+	}
+	auto files = std::vector<std::filesystem::path>{
+	        get_primary_config_path(),
+	        get_executable_file(),
+	        ArchiveMount::ArchiveHelperClient::DefaultHelperPath()};
+	// The scripts the packages ship; a tarball's launcher lies above bin/.
+	for (const auto& folder :
+	     {get_executable_path(), get_executable_path() / ".."}) {
+		for (const auto* name : {DOSBOX_PROJECT_NAME,
+		                         "dosboxctl",
+		                         "cheat-workbench.sh",
+		                         "cheat-workbench.cmd"}) {
+			files.push_back(folder / name);
+		}
+	}
+	for (const auto& file : files) {
+		if (const auto path = ComparablePath(file); !path.empty()) {
+			keep(hidden.files, path);
+		}
+	}
+	if (const auto path = ComparablePath(get_executable_path()); !path.empty()) {
+		keep(hidden.code_in, path);
+	}
+	return hidden;
 }
 
 void SetDrivesRootOverride(const std::filesystem::path& drives_root)
@@ -834,7 +1200,8 @@ void SetDrivesRootOverride(const std::filesystem::path& drives_root)
 
 std::filesystem::path AnchorFor(const std::filesystem::path& conf_dir,
                                 const std::vector<std::filesystem::path>& engine_folders,
-                                const std::filesystem::path& portable_program_folder)
+                                const std::filesystem::path& portable_program_folder,
+                                const std::vector<std::filesystem::path>& hidden_by_drives)
 {
 	// The portable program folder holds the primary conf and the token file.
 	if (!portable_program_folder.empty() &&
@@ -843,7 +1210,14 @@ std::filesystem::path AnchorFor(const std::filesystem::path& conf_dir,
 	}
 	// A folder above an engine folder opens it from the outside.
 	for (const auto& folder : engine_folders) {
-		if (PathIsAtOrBelow(conf_dir.string(), folder.string()) ||
+		if (PathIsAtOrBelow(conf_dir.string(), folder.string())) {
+			return {};
+		}
+		const bool hidden_anyway = std::find(hidden_by_drives.begin(),
+		                                     hidden_by_drives.end(),
+		                                     folder) !=
+		                           hidden_by_drives.end();
+		if (!hidden_anyway &&
 		    PathIsAtOrBelow(folder.string(), conf_dir.string())) {
 			return {};
 		}
@@ -965,6 +1339,8 @@ const char* DenyReasonText(const DenyReason reason)
 	case DenyReason::ArchiveOnePerDrive:
 		return "an archive drive takes one archive";
 	case DenyReason::EngineFolder: return "dosbox-automation's own folder";
+	case DenyReason::StartPackage:
+		return "the game package the engine started with";
 	}
 	return "";
 }
@@ -985,6 +1361,8 @@ const char* DenyMessageId(const DenyReason reason)
 	case DenyReason::SystemPath:
 	case DenyReason::ReservedDeviceName:
 	case DenyReason::EngineFolder: return "PROGRAM_MOUNT_POLICY_SYSTEM";
+	// MAKEIMG only, with a message of its own.
+	case DenyReason::StartPackage: return "";
 	case DenyReason::NotAnArchive: return "PROGRAM_MOUNT_ERROR_2";
 	case DenyReason::ArchiveSequential:
 		return "PROGRAM_MOUNT_ARCHIVE_SEQUENTIAL";
@@ -1014,6 +1392,9 @@ const char* DenyMessageId(const DenyReason reason)
 
 std::string HostPathFromDos(const std::string& dos_path)
 {
+	if (const auto original = HostPathWords::OriginalOf(dos_path)) {
+		return *original;
+	}
 	return dos_to_utf8(dos_path, DosStringConvertMode::NoSpecialCharacters);
 }
 

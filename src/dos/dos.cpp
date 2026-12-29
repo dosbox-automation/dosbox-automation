@@ -20,6 +20,7 @@
 #include "cpu/callback.h"
 #include "cpu/registers.h"
 #include "dos/cdrom_image.h"
+#include "dos/dos_dpb.h"
 #include "dos/dos_files.h"
 #include "dos/dos_locale.h"
 #include "dos/dos_mscdex.h"
@@ -525,8 +526,27 @@ static inline void overhead() {
 }
 #endif
 
+// INT 21h 6521h and 6522h: the offset wraps inside the segment as LODSB
+// does in MS-DOS 4.0 (GETSET.ASM, $GetExtCntry). An ASCIZ string stops
+// after one segment, where DOS would spin and stall the emulation thread.
+static void capitalize_in_segment(const PhysPt segment_base, const uint16_t offset,
+                                  const std::optional<uint16_t> count)
+{
+	constexpr uint32_t SegmentBytes = 0x10000;
+	const uint32_t limit            = count ? *count : SegmentBytes;
+	for (uint32_t i = 0; i < limit; ++i) {
+		const auto wrapped   = static_cast<uint16_t>(offset + i);
+		const PhysPt at      = segment_base + wrapped;
+		const uint8_t letter = mem_readb(at);
+		if (!count && letter == 0) {
+			return;
+		}
+		mem_writeb(at, static_cast<uint8_t>(toupper(letter)));
+	}
+}
+
 #define DOSNAMEBUF 256
-static Bitu DOS_21Handler(void) {
+Bitu DOS_21Handler(void) {
 	if (((reg_ah != 0x50) && (reg_ah != 0x51) && (reg_ah != 0x62) && (reg_ah != 0x64)) && (reg_ah<0x6c)) {
 		DOS_PSP psp(dos.psp());
 		psp.SetStack(RealMake(SegValue(ss),reg_sp-18));
@@ -590,7 +610,11 @@ static Bitu DOS_21Handler(void) {
 		}
 		break;
 	case 0x05:		/* Write Character to PRINTER */
-		E_Exit("DOS:Unhandled call %02X",reg_ah);
+		{
+			uint8_t c = reg_dl;
+			uint16_t n = 1;
+			DOS_WriteFile(STDPRN, &c, &n);
+		}
 		break;
 	case 0x06:		/* Direct Console Output / Input */
 		switch (reg_dl) {
@@ -1341,10 +1365,8 @@ static Bitu DOS_21Handler(void) {
 		reg_bx=RealOffset(addr);
 		LOG(LOG_DOSMISC,LOG_NORMAL)("Call is made for list of lists - let's hope for the best");
 		break; }
-//TODO Think hard how shit this is gonna be
-//And will any game ever use this :)
 	case 0x53:					/* Translate BIOS parameter block to drive parameter block */
-		E_Exit("Unhandled Dos 21 call %02X",reg_ah);
+		DOS_SetDpbFromBpb(SegValue(ds), reg_si, SegValue(es), reg_bp, dos.version);
 		break;
 	case 0x54:					/* Get verify flag */
 		reg_al=dos.verify?1:0;
@@ -1539,10 +1561,10 @@ static Bitu DOS_21Handler(void) {
 			LOG(LOG_DOSMISC,LOG_ERROR)("DOS:65:Extended country information call %X",reg_ax);
 			if((reg_al <=  0x07) && (reg_cx < 0x05)) {
 				DOS_SetError(DOSERR_FUNCTION_NUMBER_INVALID);
+				reg_ax = dos.errorcode;
 				CALLBACK_SCF(true);
 				break;
 			}
-			Bitu len = 0; /* For 0x21 and 0x22 */
 			PhysPt data=SegPhys(es)+reg_di;
 			switch (reg_al) {
 			case 0x01:
@@ -1592,24 +1614,29 @@ static Bitu DOS_21Handler(void) {
 				CALLBACK_SCF(false);
 				break;
 			case 0x21: /* Capitalize String (cx=length) */
+				capitalize_in_segment(SegPhys(ds), reg_dx, reg_cx);
+				CALLBACK_SCF(false);
+				break;
 			case 0x22: /* Capatilize ASCIZ string */
-				data = SegPhys(ds) + reg_dx;
-				if(reg_al == 0x21) len = reg_cx; 
-				else len = mem_strlen(data); /* Is limited to 1024 */
-
-				if(len > DOS_COPYBUFSIZE - 1) E_Exit("DOS:0x65 Buffer overflow");
-				if(len) {
-					MEM_BlockRead(data,dos_copybuf,len);
-					dos_copybuf[len] = 0;
-					//No upcase as String(0x21) might be multiple asciz strings
-					for (Bitu count = 0; count < len;count++)
-						dos_copybuf[count] = (uint8_t)toupper(*reinterpret_cast<unsigned char*>(dos_copybuf+count));
-					MEM_BlockWrite(data,dos_copybuf,len);
+				capitalize_in_segment(SegPhys(ds), reg_dx, std::nullopt);
+				CALLBACK_SCF(false);
+				break;
+			case 0x23: // Yes/no; the country's letters come with ada-f4ta
+				switch (reg_dl) {
+				case 'Y':
+				case 'y': reg_ax = 1; break;
+				case 'N':
+				case 'n': reg_ax = 0; break;
+				default: reg_ax = 2; break;
 				}
 				CALLBACK_SCF(false);
 				break;
 			default:
-				E_Exit("DOS:0x65:Unhandled country information call %2X",reg_al);	
+				// MS-DOS 4.0: error 1 for anything else, A0h-A2h too.
+				DOS_SetError(DOSERR_FUNCTION_NUMBER_INVALID);
+				reg_ax = dos.errorcode;
+				CALLBACK_SCF(true);
+				break;
 			};
 			break;
 		}
@@ -1642,6 +1669,12 @@ static Bitu DOS_21Handler(void) {
 		break;
 	case 0x69:					/* Get/Set disk serial number */
 		{
+			if (reg_al > 0x01) {
+				DOS_SetError(DOSERR_FUNCTION_NUMBER_INVALID);
+				reg_ax = dos.errorcode;
+				CALLBACK_SCF(true);
+				break;
+			}
 			uint16_t old_cx=reg_cx;
 			switch(reg_al)		{
 			case 0x00:				/* Get */
@@ -1652,9 +1685,7 @@ static Bitu DOS_21Handler(void) {
 				LOG(LOG_DOSMISC,LOG_WARN)("DOS:Set Disk serial number");
 				reg_cl=0x46;// IOCTL function
 				break;
-			default:
-				E_Exit("DOS:Illegal Get Serial Number call %2X",reg_al);
-			}	
+			}
 			reg_ch=0x08;	// IOCTL category: disk drive
 			reg_ax=0x440d;	// Generic block device request
 			DOS_21Handler();

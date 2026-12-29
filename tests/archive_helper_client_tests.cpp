@@ -23,10 +23,18 @@
 #include <unistd.h>
 #endif
 
+#if defined(WIN32)
+#include <windows.h>
+
+#include <tlhelp32.h>
+#endif
+
 #include "archive_fixtures.h"
 #include "dos/archive/archive_activity.h"
 #include "dos/archive/archive_reader.h"
+#include "dos/archive/member_path.h"
 #include "dos/archive/shadow_sanitizer.h"
+#include "misc/child_process.h"
 #include "test_temp_dir.h"
 
 using namespace std::chrono;
@@ -918,3 +926,104 @@ TEST_F(ArchiveHelperClientTest, TheIdentificationAndEachRequestSetTheActivity)
 	EXPECT_EQ(started_guards[2].bytes_total, 3);
 	EXPECT_FALSE(Activity::Current());
 }
+
+#if defined(WIN32)
+namespace {
+
+constexpr auto StandInTest = "ArchiveHelperClientTest.DISABLED_StandInEngineWithAHangingHelper";
+
+// A live child of this process that runs the archive helper, or 0.
+DWORD HelperChildPid()
+{
+	const auto helper = fs::path(DOSBOX_ARCHIVE_HELPER_PATH).filename().wstring();
+	const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if (snapshot == INVALID_HANDLE_VALUE) {
+		return 0;
+	}
+	auto entry   = PROCESSENTRY32W{};
+	entry.dwSize = sizeof(entry);
+	DWORD found  = 0;
+	for (auto more = Process32FirstW(snapshot, &entry); more && !found;
+	     more      = Process32NextW(snapshot, &entry)) {
+		if (entry.th32ParentProcessID == GetCurrentProcessId() &&
+		    _wcsicmp(entry.szExeFile, helper.c_str()) == 0) {
+			found = entry.th32ProcessID;
+		}
+	}
+	CloseHandle(snapshot);
+	return found;
+}
+
+} // namespace
+
+// Disabled: a stand-in engine that another test starts and kills.
+TEST_F(ArchiveHelperClientTest, DISABLED_StandInEngineWithAHangingHelper)
+{
+	const auto path      = Built("stand-in.zip",
+                                Kind::ZipStored,
+	                             {
+                                        {"a.txt", "a"}
+        });
+	options.base_timeout = 30s;
+	auto client          = OpenOk(path);
+	ASSERT_TRUE(client);
+	ASSERT_TRUE(client->ArmTestHang(0, /*persistent=*/false));
+	std::thread materialize([&client] {
+		std::vector<uint8_t> out = {};
+		client->Materialize(0, out, nullptr);
+	});
+	// The request only has to sit in the pipe: the helper still reads it
+	// after we are gone. Writing it takes microseconds.
+	std::this_thread::sleep_for(1s);
+	std::printf("helper pid %lu\n", HelperChildPid());
+	std::fflush(stdout);
+	materialize.join();
+}
+
+// A helper busy inside a request outlives an engine that is killed, unless
+// the engine's job ends it (ada-05fj).
+TEST(ArchiveHelperWin32, TheHelperDiesWithTheEngine)
+{
+	wchar_t exe[MAX_PATH] = {};
+	ASSERT_GT(GetModuleFileNameW(nullptr, exe, MAX_PATH), 0u);
+	auto detail   = std::string();
+	auto stand_in = ChildProcess::Start({PathToUtf8(fs::path(exe)),
+	                                     "--gtest_also_run_disabled_tests",
+	                                     std::string("--gtest_filter=") +
+	                                             StandInTest},
+	                                    &detail);
+	ASSERT_TRUE(stand_in) << detail;
+
+	const auto deadline = steady_clock::now() + 20s;
+	auto line           = std::string();
+	DWORD helper_pid    = 0;
+	while (helper_pid == 0) {
+		uint8_t c      = 0;
+		bool timed_out = false;
+		ASSERT_TRUE(stand_in->ReadExact(&c, 1, deadline, &timed_out)) << line;
+		if (c != '\n') {
+			line.push_back(static_cast<char>(c));
+			continue;
+		}
+		if (line.rfind("helper pid ", 0) == 0) {
+			helper_pid = std::stoul(line.substr(11));
+			ASSERT_NE(helper_pid, 0u) << "the stand-in found no helper";
+		}
+		line.clear();
+	}
+	stand_in->Kill();
+
+	const HANDLE helper = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE,
+	                                  FALSE,
+	                                  helper_pid);
+	const bool gone     = !helper ||
+	                  WaitForSingleObject(helper, 2000) == WAIT_OBJECT_0;
+	EXPECT_TRUE(gone);
+	if (helper) {
+		if (!gone) {
+			TerminateProcess(helper, 1);
+		}
+		CloseHandle(helper);
+	}
+}
+#endif

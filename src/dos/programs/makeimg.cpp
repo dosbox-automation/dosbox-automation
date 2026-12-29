@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2025-2026 The DOSBox Staging Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #include "makeimg.h"
 
@@ -19,6 +20,8 @@
 #include "cpu/callback.h"
 #include "dos/dos.h"
 #include "dos/drive_local.h"
+#include "dos/drives.h"
+#include "dos/programs/mount_policy.h"
 #include "dosbox.h"
 #include "misc/ansi_code_markup.h"
 #include "misc/notifications.h"
@@ -507,6 +510,12 @@ static std::tuple<std::shared_ptr<localDrive>, std_fs::path, std::string> resolv
 	// Check if drive is valid
 	if (!Drives[drive_idx]) {
 		notify_warning("SHELL_CMD_MAKEIMG_INVALID_DRIVE");
+		return {nullptr, {}, {}};
+	}
+
+	// An overlay drive maps names to the folder underneath it.
+	if (std::dynamic_pointer_cast<Overlay_Drive>(Drives[drive_idx])) {
+		notify_warning("SHELL_CMD_MAKEIMG_OVERLAY_DRIVE");
 		return {nullptr, {}, {}};
 	}
 
@@ -1389,6 +1398,11 @@ static bool execute(Program* program, CommandSettings& settings)
 		display_path      = abs_dos_path;
 		settings.filename = full_host_path;
 	} else {
+		// A locked engine names no host path; -d stays inside a drive.
+		if (MountPolicy::IsLocked()) {
+			program->WriteOut(MSG_Get("PROGRAM_CONFIG_SECURE_DISALLOW"));
+			return false;
+		}
 		// Resolve Host path (handle ~ expansion, etc.)
 		settings.filename = resolve_path(settings.filename.string());
 		std::error_code ec;
@@ -1400,6 +1414,30 @@ static bool execute(Program* program, CommandSettings& settings)
 		}
 		display_path = full_host_path.string();
 	}
+
+	// With -d the guest writes in the drive's folder anyway.
+	auto image_roots = MountPolicy::AllowedImageRoots();
+	if (dos_drive) {
+		if (const auto base = MountPolicy::CanonicalizeExisting(
+		            dos_drive->GetBasedir())) {
+			image_roots.push_back(*base);
+		}
+	}
+	const auto verdict =
+	        MountPolicy::ValidateNewFilePath(full_host_path,
+	                                         MountOrigin::GuestCommand,
+	                                         image_roots,
+	                                         MountPolicy::ConfAnchor());
+	if (!verdict.allowed) {
+		NOTIFY_DisplayWarning(Notification::Source::Console,
+		                      "MAKEIMG",
+		                      "SHELL_CMD_MAKEIMG_REFUSED",
+		                      full_host_path.string().c_str(),
+		                      MountPolicy::DenyReasonText(verdict.reason));
+		return false;
+	}
+	full_host_path    = verdict.resolved;
+	settings.filename = verdict.resolved;
 
 	// Confirmation prompt
 	if (!ask_confirmation(program,
@@ -1532,6 +1570,13 @@ void MAKEIMG::AddMessages()
 	        "File [color=light-cyan]%s[reset] already exists. Use -force to overwrite.");
 	MSG_Add("SHELL_CMD_MAKEIMG_CANNOT_WRITE",
 	        "Cannot open file [color=light-cyan]%s[reset] for writing.");
+	MSG_Add("SHELL_CMD_MAKEIMG_REFUSED",
+	        "[color=light-cyan]%s[reset]\n"
+	        "was refused by the mount policy: %s.\n"
+	        "The security page of the manual explains the policy.");
+	MSG_Add("SHELL_CMD_MAKEIMG_OVERLAY_DRIVE",
+	        "MAKEIMG -d cannot write to an overlay drive: the image would land\n"
+	        "in the folder underneath it. Name a host path instead.");
 	MSG_Add("SHELL_CMD_MAKEIMG_SPACE_ERROR",
 	        "Disk full or cannot allocate image size.");
 	MSG_Add("SHELL_CMD_MAKEIMG_CREATED",

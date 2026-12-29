@@ -80,8 +80,20 @@ private:
 // "" when the root holds anything else or nothing.
 std::string SoloRootDirectory(const std::vector<Entry>& entries);
 
-// DOSBox Staging's automount layout: a drives directory and nothing beside it
-// but conf files at the root.
+// A member in a drives/<letter> folder at the root, letters a to y, or that
+// folder itself: DOSBox Staging's automount layout, whatever lies beside it.
+struct DriveFolderMember {
+	// Lower case.
+	char letter = 'c';
+	// drives/<letter> as the archive spells it.
+	std::string_view folder = {};
+	// The path below the folder; empty for the folder itself.
+	std::string_view below = {};
+};
+std::optional<DriveFolderMember> AsDriveFolderMember(std::string_view utf8_path,
+                                                     bool is_dir);
+
+// Some member lies in a drives/<letter> folder: the start follows the layout.
 bool IsAutomountLayout(const std::vector<Entry>& entries);
 
 // Nested design N3: the one archive-named regular file the archive holds

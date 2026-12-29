@@ -26,6 +26,7 @@
 #include "private/common.h"
 
 #include "audio/mixer.h"
+#include "augra/log.h"
 #include "capture/capture.h"
 #include "config/config.h"
 #include "config/setup.h"
@@ -1946,6 +1947,23 @@ static void LogSystemInfo(const std::string& video_driver)
 }
 #endif
 
+// A host without a display server, where nobody asked for a video driver:
+// SDL takes its offscreen driver only by name.
+static bool init_video_without_a_window(const std::string& first_error)
+{
+	if (const auto asked = SDL_GetHint(SDL_HINT_VIDEO_DRIVER); asked && *asked) {
+		return false;
+	}
+	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+	if (!SDL_Init(SDL_INIT_VIDEO)) {
+		return false;
+	}
+	augra::log_info("sdl",
+	                "no video driver started (%s); running without a window",
+	                first_error.c_str());
+	return true;
+}
+
 void GFX_InitSdl()
 {
 	set_sdl_hints();
@@ -1960,7 +1978,11 @@ void GFX_InitSdl()
 
 	// Initialise SDL
 	if (!SDL_Init(SDL_INIT_VIDEO)) {
-		E_Exit("SDL: Failed to init SDL video and timer: %s", SDL_GetError());
+		const std::string first_error = SDL_GetError();
+		if (!init_video_without_a_window(first_error)) {
+			E_Exit("SDL: Failed to init SDL video and timer: %s",
+			       first_error.c_str());
+		}
 	}
 
 	if (is_using_kmsdrm_driver() && !check_kmsdrm_setting()) {

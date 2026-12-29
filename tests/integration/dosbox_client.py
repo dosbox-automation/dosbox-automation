@@ -323,6 +323,9 @@ class DosboxClient:
     def memory_freeze_clear(self) -> requests.Response:
         return self._send("DELETE", "/api/v1/memory/freeze")
 
+    def memory_freeze_delete(self, **kwargs) -> requests.Response:
+        return self._send("DELETE", "/api/v1/memory/freeze", **kwargs)
+
     # --- Control ---
 
     def shutdown(self) -> requests.Response:

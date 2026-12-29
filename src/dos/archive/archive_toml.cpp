@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <random>
 #include <system_error>
+#include <unordered_set>
 
 #if defined(WIN32)
 #include <io.h>
@@ -560,6 +561,9 @@ std::optional<Document> Parse(const std::string_view text, std::string* error)
 	Table* current  = &doc.root;
 	int line_number = 0;
 	size_t pos      = 0;
+	// The current table's keys, as views into text: Table::Find walks
+	// every pair, which a table with many keys pays for per key.
+	std::unordered_set<std::string_view> table_keys = {};
 	while (pos <= text.size()) {
 		if (pos == text.size()) {
 			break;
@@ -586,6 +590,7 @@ std::optional<Document> Parse(const std::string_view text, std::string* error)
 			}
 			doc.arrays.emplace_back(name, Table{});
 			current = &doc.arrays.back().second;
+			table_keys.clear();
 			continue;
 		}
 		if (line.front() == '[') {
@@ -604,7 +609,7 @@ std::optional<Document> Parse(const std::string_view text, std::string* error)
 			return fail("expected '=' after the key", line_number);
 		}
 		rest.remove_prefix(1);
-		if (current->Find(key)) {
+		if (!table_keys.insert(key).second) {
 			return fail("duplicate key", line_number);
 		}
 		Value value = {};

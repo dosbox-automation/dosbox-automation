@@ -853,3 +853,27 @@ TEST_F(PackageStartTest, ADriveFolderMovedOffCLeavesCToThePackage)
 	EXPECT_TRUE(control->package_mounts_drive);
 	EXPECT_FALSE(control->package_mounts_c);
 }
+
+// A MOUNT at the prompt does not follow drives/: it reads no drive conf and
+// builds no line for it.
+TEST_F(PackageStartTest, ReadForAMountLeavesTheDrivesFoldersAlone)
+{
+	const auto zip = Zip("kq4.zip",
+	                     {
+	                             {"dosbox.conf", "[autoexec]\nc:\n"},
+	                             {"drives/c.conf", "[drive]\nlabel = K.Q\n"},
+	                             {"drives/c/GAME.EXE", "MZ"},
+	                     });
+	const auto at_start = PackageStart::ReadPackage(zip, Default());
+	ASSERT_TRUE(at_start);
+	EXPECT_FALSE(at_start->drives.lines.empty());
+	EXPECT_FALSE(at_start->drives.notes.empty());
+
+	const auto at_mount = PackageStart::ReadPackage(zip,
+	                                                Default(),
+	                                                PackageStart::ReadFor::Mount);
+	ASSERT_TRUE(at_mount);
+	EXPECT_TRUE(at_mount->drives.lines.empty());
+	EXPECT_TRUE(at_mount->drives.notes.empty());
+	EXPECT_EQ(at_mount->confs.size(), 1u);
+}

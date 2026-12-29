@@ -42,6 +42,7 @@
 #include "misc/notifications.h"
 #include "misc/unicode.h"
 #include "more_output.h"
+#include "shell/host_path_words.h"
 #include "shell/shell.h"
 #include "utils/fs_utils.h"
 #include "utils/string_utils.h"
@@ -2012,6 +2013,13 @@ void MOUNT::MountLocal(MountParameters& params, const std::string& local_path)
 			                      "PROGRAM_MOUNT_OVERLAY_INCOMPAT_BASE");
 			return;
 		}
+		if (MountPolicy::OverlayFolderReachesEngineFiles(final_path)) {
+			ReportMountDenied(local_path,
+			                  MountVerdict{false,
+			                               DenyReason::EngineFolder,
+			                               {}});
+			return;
+		}
 		std::string base = ldp->GetBasedir();
 		uint8_t o_error  = 0;
 		newdrive         = std::make_shared<Overlay_Drive>(base.c_str(),
@@ -2508,7 +2516,8 @@ bool MOUNT::QueuePackage(const MountParameters& params)
 		return false;
 	}
 	const auto package = PackageStart::ReadPackage(archive,
-	                                               PackageStart::ProfileOrder());
+	                                               PackageStart::ProfileOrder(),
+	                                               PackageStart::ReadFor::Mount);
 	if (!package) {
 		return false;
 	}
@@ -2538,10 +2547,7 @@ bool MOUNT::QueuePackage(const MountParameters& params)
 	// The package's text and host paths are UTF-8; the batch reader runs DOS
 	// bytes, as AUTOEXEC.BAT does
 	const auto to_dos = [](const std::string& line) {
-		return utf8_to_dos(line,
-		                   DosStringConvertMode::WithControlCodes,
-		                   UnicodeFallback::Box,
-		                   get_utf8_code_page());
+		return HostPathWords::LineToDos(line, get_utf8_code_page());
 	};
 	auto mounts_this_letter = false;
 	std::vector<std::string> lines = {};
@@ -2932,8 +2938,8 @@ void MOUNT::AddMessages()
 	        "cannot be read in place: unpacking it into the archive cache.\n");
 	MSG_Add("PROGRAM_MOUNT_ARCHIVE_DRIVES_LAYOUT",
 	        "This archive holds a drives/ folder, DOSBox Staging's automount layout. MOUNT\n"
-	        "follows it only when the archive starts from the command line. Mount its drives\n"
-	        "with MOUNT lines, or with -root drives/c.\n");
+	        "follows it only when the archive starts from the command line with its\n"
+	        "configuration. Mount its drives with MOUNT lines, or with -root drives/c.\n");
 	MSG_Add("PROGRAM_MOUNT_ARCHIVE_ROOT_USED",
 	        "Using %s as the root of the archive.\n");
 	MSG_Add("PROGRAM_MOUNT_ARCHIVE_ENTERED",
@@ -2951,7 +2957,8 @@ void MOUNT::AddMessages()
 	        "Drive %c is not an archive mount.\n");
 	MSG_Add("PROGRAM_MOUNT_SIDECAR_REPLACED",
 	        "The archive changed since %s was written; a new sidecar was created.\n"
-	        "Mount with -sidecar to reuse the old one.\n");
+	        "Mount with -sidecar to reuse the old one; while the webserver runs,\n"
+	        "copy it into a folder the mount policy allows first.\n");
 	MSG_Add("PROGRAM_MOUNT_SIDECAR_SKIPPED",
 	        "A sidecar beside the archive (%s) was not used: its directory is not\n"
 	        "allowed for this mount's origin.\n");

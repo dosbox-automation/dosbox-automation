@@ -8,6 +8,7 @@
 #include "dosbox_config.h"
 
 #include <cinttypes>
+#include <cstdio>
 #include <ctime>
 #include <deque>
 #include <optional>
@@ -24,43 +25,16 @@
 	// Cannot be constexpr due to Win32 macro
 	#define InvalidNativeFileHandle INVALID_HANDLE_VALUE
 
+	// A host path in the local drive is UTF-8 where it came from the host
+	// and code page 437 where DOS made a name up; each component is read on
+	// its own, as one path holds both (ada-qx4k). False when it does not fit.
+	bool host_path_to_utf16(const char* in_string, wchar_t* out_string,
+	                        int out_length);
+
 	template <int out_length>
-	bool codepage437_to_utf16(const char *in_string, wchar_t (&out_string)[out_length])
+	bool host_path_to_utf16(const char* in_string, wchar_t (&out_string)[out_length])
 	{
-		constexpr UINT Codepage = 437;
-		constexpr DWORD Flags = 0;
-		// -1 means read the entire null terminated string
-		constexpr int InLength = -1;
-		const auto num_chars = MultiByteToWideChar(Codepage, Flags, in_string, InLength, out_string, out_length);
-		if (num_chars >= out_length) {
-			LOG_ERR("FS: codepage437_to_utf16: Insufficient output buffer length");
-			return false;
-		}
-		if (num_chars > 0) {
-			// Ensure output string is null terminated (should be, but just in case)
-			out_string[num_chars] = 0;
-			return true;
-		}
-		const auto error = GetLastError();
-		// Message table source or something, is ignored for our usage
-		constexpr LPCVOID lpSource = nullptr;
-		// Also ignored, only used for FORMAT_MESSAGE_FROM_STRING
-		constexpr va_list* Arguments = nullptr;
-		char error_message[512] = {};
-		if (FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-							lpSource,
-							error,
-							LANG_USER_DEFAULT,
-							error_message,
-							sizeof(error_message),
-							Arguments)) {
-			// Just in case Windows does something dumb I'm sticking a null terminator on the end :)
-			error_message[sizeof(error_message) - 1] = 0;
-			LOG_ERR("FS: MultiByteToWideChar failed with error code %lu: %s", error, error_message);
-		} else {
-			LOG_ERR("FS: MultiByteToWideChar failed with error code %lu: FormatMessageA also failed", error);
-		}
-		return false;
+		return host_path_to_utf16(in_string, out_string, out_length);
 	}
 
 #else // Linux, macOS
@@ -185,6 +159,20 @@ union FatAttributeFlags; // forward declaration
 
 bool local_drive_rename_file_or_directory(const char* old_path, const char* new_path);
 bool local_drive_path_exists(const char* path);
+// The same reading as the helpers here, never the throwing narrow
+// std::filesystem::path constructor; nothing when the bytes do not convert.
+std::optional<std_fs::path> local_drive_fs_path(const std::string& path);
+
+// stat() and fopen() for engine text, read by the same rule as the helpers
+// here; a path holding a NUL is refused (ada-f4ta). Only what callers use of
+// stat() is returned, so MSVC's 32-bit st_size never reaches one.
+struct LocalDriveStat {
+	unsigned int mode  = 0;
+	int64_t size_bytes = 0;
+	time_t mtime       = 0;
+};
+std::optional<LocalDriveStat> local_drive_stat(const std::string& path);
+FILE* local_drive_fopen(const std::string& path, const char* mode);
 uint16_t local_drive_create_dir(const char* path);
 bool local_drive_remove_dir(const char* path);
 uint16_t local_drive_get_attributes(const char* path,

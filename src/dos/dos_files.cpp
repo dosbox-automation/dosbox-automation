@@ -2116,9 +2116,10 @@ void DOS_ClearDrivesAndFiles()
 		f = nullptr;
 	}
 
-	// Clear the shared drive pointers. The actual objects are managed by
-	// the drive manager class.
+	// Clear the shared drive pointers, and the drive manager's own, which
+	// would keep the images open past DOS.
 	Drives.fill(nullptr);
+	DriveManager::ReleaseAll();
 }
 
 bool DOS_IsFileLocking()

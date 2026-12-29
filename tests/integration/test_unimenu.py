@@ -19,6 +19,9 @@ from PIL import Image
 
 STAMP = (1994, 5, 1, 12, 0, 0)
 MENU_TITLE = "Select a program"
+# The bundled build: its version and part number.
+UNIMENU_VERSION = "UniMenu v0.3.1"
+UNIMENU_PART = "SJ-ACC-0660-20261123"
 
 PROBE = {
     "PLAY.BAT": b"@echo PLAY-ROOT\r\n",
@@ -255,6 +258,19 @@ def test_a_package_with_an_empty_autoexec_shows_the_menu_for_one_program(dosbox_
     wait_text(inst.client, "GAME-RAN", timeout=15)
 
 
+# The drive lines mount C: from drives/c, and nothing in the [autoexec] goes
+# there: the menu starts on C:, not on Z:.
+def test_a_drives_package_with_an_empty_autoexec_shows_the_menu_of_c(dosbox_e2e, tmp_path):
+    zip_path = build_zip(tmp_path / "game" / "kq.zip", {
+        "dosbox.conf": b"[cpu]\r\ncputype = 386\r\n[autoexec]\r\n",
+        **{f"drives/c/{name}": data for name, data in TWO.items()},
+    })
+    inst = start_package(dosbox_e2e, tmp_path, zip_path)
+    assert "[ PLAY.BAT ]" in wait_text(inst.client, MENU_TITLE)
+    key(inst.client, "KBD_esc")
+    wait_text(inst.client, "C:\\>")
+
+
 def test_one_program_counts_down_and_escape_drops_to_the_prompt(dosbox_e2e, tmp_path):
     inst = start_package(dosbox_e2e, tmp_path,
                          zoom_shaped(tmp_path, {"GAME.BAT": b"@echo GAME-RAN\r\n"}))
@@ -273,6 +289,31 @@ def test_one_program_starts_after_the_countdown(dosbox_e2e, tmp_path):
     start = time.monotonic()
     wait_text(inst.client, "GAME-RAN", timeout=15)
     assert time.monotonic() - start > 2.0
+
+
+# A key other than Esc in the countdown is the program's, not the menu's.
+def test_a_key_in_the_countdown_stays_in_the_buffer(dosbox_e2e, tmp_path):
+    inst = start_package(dosbox_e2e, tmp_path,
+                         zoom_shaped(tmp_path, {"GAME.BAT": b"@echo GAME-RAN\r\n"}))
+    wait_text(inst.client, "Esc to drop to the prompt")
+    r = inst.client.type_string("x")
+    assert r.status_code == 200, r.text
+    wait_text(inst.client, "GAME-RAN", timeout=15)
+    wait_text(inst.client, ">x", timeout=10)
+
+
+# DEBUG writes the PIC's mask with IRQ 0 off (and 1, 2 and 6 on): the BIOS
+# clock stops, and the countdown must still end.
+MASK_IRQ0 = b"o 21 b9\r\nq\r\n"
+
+
+def test_the_countdown_ends_with_the_clock_masked(dosbox_e2e, tmp_path):
+    inst = start_package(dosbox_e2e, tmp_path,
+                         zoom_shaped(tmp_path, {"GAME.BAT": b"@echo GAME-RAN\r\n",
+                                                "MASKIRQ.TXT": MASK_IRQ0},
+                                     ("c:", "debug < maskirq.txt", "c:")))
+    wait_text(inst.client, "found one program")
+    wait_text(inst.client, "GAME-RAN", timeout=15)
 
 
 def test_unimenu_off_lands_at_the_prompt_and_starts_by_hand(dosbox_e2e, tmp_path):
@@ -297,7 +338,7 @@ def test_f1_shows_the_licence_and_any_key_returns(dosbox_e2e, tmp_path):
     assert "F1=Info" in wait_text(inst.client, MENU_TITLE)
     key(inst.client, "KBD_f1")
     text = wait_text(inst.client, "ABSOLUTELY NO WARRANTY")
-    for needle in ("UniMenu v0.3", "SJ-ACC-0660-20261029",
+    for needle in (UNIMENU_VERSION, UNIMENU_PART,
                    "(c) 2026 dosbox automation project",
                    "GNU General Public License", "dosbox-automation.org",
                    "Sybase Open Watcom Public License", "github.com/open-watcom"):
@@ -424,7 +465,7 @@ def test_a_stray_row_count_on_hercules_keeps_the_menu_on_screen(dosbox_e2e, tmp_
     assert inst.client.memory_write(0x484, bytes([48])).status_code == 200
     key(inst.client, "KBD_space")
     lines = wait_text(inst.client, MENU_TITLE).split("\n")
-    assert "SJ-ACC-0660-20261029" in lines[24], "the bottom bar left the 25-row screen"
+    assert UNIMENU_PART in lines[24], "the bottom bar left the 25-row screen"
 
 
 def test_a_menu_whose_entries_are_all_hidden_says_so(dosbox_e2e, tmp_path):

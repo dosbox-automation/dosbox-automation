@@ -258,7 +258,8 @@ std::vector<PackageProfile::Profile> ProfileOrder()
 }
 
 std::optional<Package> ReadPackage(const fs::path& given,
-                                   const std::vector<PackageProfile::Profile>& order)
+                                   const std::vector<PackageProfile::Profile>& order,
+                                   const ReadFor read_for)
 {
 	using namespace MountArchiveInternal;
 	// MOUNT's -pr resolves a relative host path elsewhere than the shell.
@@ -443,19 +444,21 @@ std::optional<Package> ReadPackage(const fs::path& given,
 		                                    match->working_dir,
 		                                    package.entries)});
 	}
-	package.drives = AutoexecArchive::DriveFolderLines(
-	        package.path,
-	        package.entries,
-	        [&](const Entry& member) -> std::optional<std::string> {
-		        std::string text = {};
-		        if (member.size < 0 ||
-		            static_cast<uint64_t>(member.size) > MaxConfBytes ||
-		            !read_member(member, text) ||
-		            text.size() > MaxConfBytes) {
-			        return {};
-		        }
-		        return text;
-	        });
+	if (read_for == ReadFor::Start) {
+		package.drives = AutoexecArchive::DriveFolderLines(
+		        package.path,
+		        package.entries,
+		        [&](const Entry& member) -> std::optional<std::string> {
+			        std::string text = {};
+			        if (member.size < 0 ||
+			            static_cast<uint64_t>(member.size) > MaxConfBytes ||
+			            !read_member(member, text) ||
+			            text.size() > MaxConfBytes) {
+				        return {};
+			        }
+			        return text;
+		        });
+	}
 	for (const auto& note : package.drives.notes) {
 		augra::log_warn(LogComponent,
 		                "%s",
@@ -545,6 +548,10 @@ void LoadPackage(Config& conf, const Package& package, const bool mounts_only)
 				conf.package_mounts_c |= (letter == 'C');
 				conf.package_mounts_letterless |= !letter.has_value();
 			}
+			if (kept && !package.is_folder &&
+			    PackageAutoexec::TakesTheSidecar(*kept, package.path)) {
+				conf.package_mounts_archive = true;
+			}
 			if (kept && !Trimmed(*kept).empty()) {
 				last_line = *kept;
 			}
@@ -562,6 +569,10 @@ void LoadPackage(Config& conf, const Package& package, const bool mounts_only)
 		conf.package_drive_lines  = package.drives.lines;
 		conf.package_mounts_drive = true;
 		conf.package_mounts_c |= package.drives.mounts_c;
+
+		conf.package_drive_lines_beside_archive_mount =
+		        package.drives.lines_beside_archive_mount;
+		conf.package_drive_sidecar_notes = package.drives.sidecar_notes;
 	}
 	if (loaded_any) {
 		conf.package_conf_loaded    = true;

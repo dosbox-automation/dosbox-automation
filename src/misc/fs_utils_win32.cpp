@@ -10,6 +10,115 @@
 #include "dos/dos.h"
 #include "dos/dos_system.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+namespace {
+
+void LogConversionError(const DWORD error)
+{
+	char message[512] = {};
+	if (FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+	                   nullptr,
+	                   error,
+	                   LANG_USER_DEFAULT,
+	                   message,
+	                   sizeof(message),
+	                   nullptr)) {
+		message[sizeof(message) - 1] = 0;
+		LOG_ERR("FS: MultiByteToWideChar failed with error code %lu: %s",
+		        error,
+		        message);
+	} else {
+		LOG_ERR("FS: MultiByteToWideChar failed with error code %lu", error);
+	}
+}
+
+// One component in UTF-8 when it reads as UTF-8, else in code page 437;
+// the UTF-16 length, 0 after logging why it cannot be had.
+int ComponentLength(const std::string_view component, UINT& code_page, DWORD& flags)
+{
+	const auto size  = static_cast<int>(component.size());
+	const auto query = [&] {
+		return MultiByteToWideChar(
+		        code_page, flags, component.data(), size, nullptr, 0);
+	};
+	code_page   = CP_UTF8;
+	flags       = MB_ERR_INVALID_CHARS;
+	auto length = query();
+	if (length == 0 && GetLastError() == ERROR_NO_UNICODE_TRANSLATION) {
+		constexpr UINT DosCodePage = 437;
+		code_page                  = DosCodePage;
+		flags                      = 0;
+		length                     = query();
+	}
+	if (length == 0) {
+		LogConversionError(GetLastError());
+	}
+	return length;
+}
+
+} // namespace
+
+bool host_path_to_utf16(const char* in_string, wchar_t* out_string, const int out_length)
+{
+	if (!in_string || !out_string || out_length < 1) {
+		return false;
+	}
+	const std::string_view path(in_string);
+	if (path.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+		return false;
+	}
+	const auto too_long = [] {
+		LOG_ERR("FS: host_path_to_utf16: Insufficient output buffer length");
+		return false;
+	};
+	const int capacity = out_length - 1;
+	int written        = 0;
+	size_t begin       = 0;
+	for (;;) {
+		const auto end = std::min(path.find_first_of("\\/", begin),
+		                          path.size());
+		const auto component = path.substr(begin, end - begin);
+		if (!component.empty()) {
+			UINT code_page = 0;
+			DWORD flags    = 0;
+			const auto length = ComponentLength(component, code_page, flags);
+			if (length == 0) {
+				return false;
+			}
+			if (length > capacity - written) {
+				return too_long();
+			}
+			if (MultiByteToWideChar(code_page,
+			                        flags,
+			                        component.data(),
+			                        static_cast<int>(component.size()),
+			                        out_string + written,
+			                        length) != length) {
+				LogConversionError(GetLastError());
+				return false;
+			}
+			written += length;
+		}
+		if (end == path.size()) {
+			break;
+		}
+		if (written == capacity) {
+			return too_long();
+		}
+		out_string[written++] = static_cast<wchar_t>(path[end]);
+		begin                 = end + 1;
+	}
+	out_string[written] = L'\0';
+	return true;
+}
+
 std::string to_native_path(const std::string &path) noexcept
 {
 	if (local_drive_path_exists(path.c_str()))
@@ -20,7 +129,7 @@ std::string to_native_path(const std::string &path) noexcept
 uint16_t local_drive_create_dir(const char* path)
 {
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(path, utf16_path)) {
+	if (!host_path_to_utf16(path, utf16_path)) {
 		return DOSERR_ACCESS_DENIED;
 	}
 	if (CreateDirectoryW(utf16_path, nullptr)) {
@@ -39,7 +148,7 @@ uint16_t local_drive_get_attributes(const char* path,
                                     FatAttributeFlags& attributes)
 {
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(path, utf16_path)) {
+	if (!host_path_to_utf16(path, utf16_path)) {
 		return DOSERR_ACCESS_DENIED;
 	}
 	const auto win32_attributes = GetFileAttributesW(utf16_path);
@@ -56,7 +165,7 @@ uint16_t local_drive_set_attributes(const char* path,
                                     const FatAttributeFlags attributes)
 {
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(path, utf16_path)) {
+	if (!host_path_to_utf16(path, utf16_path)) {
 		return DOSERR_ACCESS_DENIED;
 	}
 	if (!SetFileAttributesW(utf16_path, attributes._data)) {
@@ -69,7 +178,7 @@ uint16_t local_drive_set_attributes(const char* path,
 NativeFileHandle open_native_file(const char* path, const bool write_access)
 {
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(path, utf16_path)) {
+	if (!host_path_to_utf16(path, utf16_path)) {
 		return InvalidNativeFileHandle;
 	}
 	DWORD access = GENERIC_READ;
@@ -92,7 +201,7 @@ NativeFileHandle create_native_file(const char* path,
                                     const std::optional<FatAttributeFlags> attributes)
 {
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(path, utf16_path)) {
+	if (!host_path_to_utf16(path, utf16_path)) {
 		return InvalidNativeFileHandle;
 	}
 	const auto win32_attributes = (attributes && attributes->_data != 0)
@@ -284,7 +393,7 @@ void set_dos_file_time(const NativeFileHandle handle, const uint16_t date,
 bool delete_native_file(const char* path)
 {
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(path, utf16_path)) {
+	if (!host_path_to_utf16(path, utf16_path)) {
 		return false;
 	}
 
@@ -345,7 +454,7 @@ bool delete_native_file(const char* path)
 bool local_drive_remove_dir(const char* path)
 {
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(path, utf16_path)) {
+	if (!host_path_to_utf16(path, utf16_path)) {
 		return false;
 	}
 	if (RemoveDirectoryW(utf16_path)) {
@@ -376,20 +485,65 @@ bool local_drive_remove_dir(const char* path)
 bool local_drive_path_exists(const char* path)
 {
 	wchar_t utf16_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(path, utf16_path)) {
+	if (!host_path_to_utf16(path, utf16_path)) {
 		return false;
 	}
 	return PathFileExistsW(utf16_path);
 }
 
+std::optional<std_fs::path> local_drive_fs_path(const std::string& path)
+{
+	wchar_t utf16_path[MAX_PATH] = {};
+	if (path.find('\0') != std::string::npos ||
+	    !host_path_to_utf16(path.c_str(), utf16_path)) {
+		return {};
+	}
+	return std_fs::path(utf16_path);
+}
+
+std::optional<LocalDriveStat> local_drive_stat(const std::string& path)
+{
+	wchar_t utf16_path[MAX_PATH] = {};
+	if (path.find('\0') != std::string::npos ||
+	    !host_path_to_utf16(path.c_str(), utf16_path)) {
+		return {};
+	}
+	struct _stat64 status = {};
+	if (_wstat64(utf16_path, &status) != 0) {
+		return {};
+	}
+	return LocalDriveStat{static_cast<unsigned int>(status.st_mode),
+	                      static_cast<int64_t>(status.st_size),
+	                      static_cast<time_t>(status.st_mtime)};
+}
+
+FILE* local_drive_fopen(const std::string& path, const char* mode)
+{
+	if (!mode || path.find('\0') != std::string::npos) {
+		return nullptr;
+	}
+	std::wstring wide_mode = {};
+	for (const char* c = mode; *c; ++c) {
+		if (static_cast<unsigned char>(*c) > 0x7f) {
+			return nullptr;
+		}
+		wide_mode.push_back(static_cast<wchar_t>(*c));
+	}
+	wchar_t utf16_path[MAX_PATH] = {};
+	if (!host_path_to_utf16(path.c_str(), utf16_path)) {
+		return nullptr;
+	}
+	return _wfopen(utf16_path, wide_mode.c_str());
+}
+
 bool local_drive_rename_file_or_directory(const char* old_path, const char* new_path)
 {
 	wchar_t utf16_old_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(old_path, utf16_old_path)) {
+	if (!host_path_to_utf16(old_path, utf16_old_path)) {
 		return false;
 	}
 	wchar_t utf16_new_path[MAX_PATH] = {};
-	if (!codepage437_to_utf16(new_path, utf16_new_path)) {
+	if (!host_path_to_utf16(new_path, utf16_new_path)) {
 		return false;
 	}
 	return MoveFileW(utf16_old_path, utf16_new_path);

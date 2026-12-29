@@ -521,8 +521,11 @@ bool MOUNT::EnsureScratch(MountParameters& params, std::string* why)
 
 void MOUNT::ArchiveCacheStartup()
 {
+	const auto settings = ReadArchiveSettings();
+	MountPolicy::SetArchiveFolders(
+	        {EffectiveCachePath(settings), SavesDirectory()});
 	auto detail = std::string();
-	if (!OpenStore(ReadArchiveSettings(), &detail)) {
+	if (!OpenStore(settings, &detail)) {
 		augra::log_warn(LogComponent,
 		                "archive cache not opened at start: %s",
 		                detail.c_str());

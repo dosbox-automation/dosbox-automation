@@ -13,6 +13,7 @@
 #include "augra/log.h"
 #include "config/config.h"
 #include "config/setup.h"
+#include "misc/child_process.h"
 #include "utils/checks.h"
 #include "utils/env_utils.h"
 #include "utils/string_utils.h"
@@ -79,7 +80,7 @@ std::vector<std::string> SplitBrowserList(const std::string_view list)
 	return entries;
 }
 
-SDL_Environment* MakeChildEnvironment()
+HostBrowser::Environment ChildEnvironment()
 {
 	HostBrowser::Environment vars = {};
 
@@ -101,19 +102,19 @@ SDL_Environment* MakeChildEnvironment()
 	}
 
 	HostBrowser::CleanChildEnvironment(vars);
-
-	auto* env = SDL_CreateEnvironment(false);
-	for (const auto& [name, value] : vars) {
-		SDL_SetEnvironmentVariable(env, name.c_str(), value.c_str(), true);
-	}
-	return env;
+	return vars;
 }
 
-bool Spawn(const HostBrowser::Argv& argv)
+bool Spawn(const HostBrowser::Argv& argv, std::string& why)
 {
 	if (argv.empty()) {
+		why = "no browser command";
 		return false;
 	}
+#if defined(WIN32)
+	// SDL's spawn would hand the browser every inheritable engine handle.
+	return StartDetachedProcess(argv, ChildEnvironment(), &why);
+#else
 	std::vector<char*> args = {};
 	args.reserve(argv.size() + 1);
 	for (const auto& arg : argv) {
@@ -121,7 +122,10 @@ bool Spawn(const HostBrowser::Argv& argv)
 	}
 	args.push_back(nullptr);
 
-	auto* env        = MakeChildEnvironment();
+	auto* env = SDL_CreateEnvironment(false);
+	for (const auto& [name, value] : ChildEnvironment()) {
+		SDL_SetEnvironmentVariable(env, name.c_str(), value.c_str(), true);
+	}
 	const auto props = SDL_CreateProperties();
 	SDL_SetPointerProperty(props,
 	                       SDL_PROP_PROCESS_CREATE_ARGS_POINTER,
@@ -133,11 +137,13 @@ bool Spawn(const HostBrowser::Argv& argv)
 	SDL_DestroyProperties(props);
 	SDL_DestroyEnvironment(env);
 	if (!process) {
+		why = SDL_GetError();
 		return false;
 	}
 	// The handle is ours to drop; the browser keeps running.
 	SDL_DestroyProcess(process);
 	return true;
+#endif
 }
 
 std::string ConfiguredBrowser()
@@ -239,7 +245,23 @@ void HostBrowser::CleanChildEnvironment(Environment& env)
 		env.erase(name);
 	}
 
-	if (appdir.empty() || !env.contains("XDG_DATA_DIRS")) {
+	if (appdir.empty()) {
+		return;
+	}
+
+	// The AppImage's ALSA and decoration hooks may point these into the
+	// AppDir, which is gone once the engine exits.
+	const auto inside_appdir = appdir + "/";
+	for (const auto* name : {"ALSA_CONFIG_DIR",
+	                         "ALSA_PLUGIN_DIR",
+	                         "LIBDECOR_PLUGIN_DIR",
+	                         "DOSBOX_DECOR_ICON"}) {
+		if (env.contains(name) && env.at(name).starts_with(inside_appdir)) {
+			env.erase(name);
+		}
+	}
+
+	if (!env.contains("XDG_DATA_DIRS")) {
 		return;
 	}
 	const auto& dirs = env.at("XDG_DATA_DIRS");
@@ -290,7 +312,8 @@ bool HostBrowser::OpenUrl(const std::string_view url)
 
 	for (const auto& tmpl : Candidates(env_browser, conf_browser)) {
 		const auto argv = BuildArgv(tmpl, url);
-		if (Spawn(argv)) {
+		auto why        = std::string();
+		if (Spawn(argv, why)) {
 			augra::log_info("host_browser",
 			                "opened %s with %s",
 			                std::string(url).c_str(),
@@ -300,7 +323,7 @@ bool HostBrowser::OpenUrl(const std::string_view url)
 		augra::log_warn("host_browser",
 		                "could not start %s: %s",
 		                argv.front().c_str(),
-		                SDL_GetError());
+		                why.c_str());
 	}
 	return SDL_OpenURL(std::string(url).c_str());
 }

@@ -291,9 +291,7 @@ struct ArchiveHelperClient::Impl {
 		request.window_sector_size = window.sector_size;
 		request.window_data_offset = window.data_offset;
 #if defined(WIN32)
-		// SDL spawns with inheritance on, so the child sees this value.
-		// Another spawn in the window before CreateProcess inherits it
-		// too (read-only); ada-05fj's handle list ends that.
+		// The spawn's handle list passes this one handle and no other.
 		HANDLE inheritable = INVALID_HANDLE_VALUE;
 		if (!DuplicateHandle(GetCurrentProcess(),
 		                     reinterpret_cast<HANDLE>(_get_osfhandle(archive_fd)),
@@ -312,12 +310,17 @@ struct ArchiveHelperClient::Impl {
 		request.descriptor_follows = true;
 #endif
 		auto start_detail = std::string();
-		child             = ChildProcess::Start(argv,
-                                            &start_detail,
-                                            ChildProcess::StdinKind::Socket);
 #if defined(WIN32)
-		CloseHandle(inheritable); // the child has its copy, or never
-		                          // started
+		child = ChildProcess::Start(argv,
+		                            &start_detail,
+		                            ChildProcess::StdinKind::Socket,
+		                            {inheritable});
+		// The child holds its own copy now, or never started.
+		CloseHandle(inheritable);
+#else
+		child = ChildProcess::Start(argv,
+		                            &start_detail,
+		                            ChildProcess::StdinKind::Socket);
 #endif
 		if (!child) {
 			set_detail(detail,

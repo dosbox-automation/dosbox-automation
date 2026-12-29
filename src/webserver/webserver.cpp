@@ -696,20 +696,27 @@ static void init_config_settings(SectionProp& section)
 	// generated config and the setting documentation.
 	auto mount_bases = section.AddString("mount_allowed_bases", OnlyAtStart, "");
 	mount_bases->SetHelp(
-	        "Additional base directories that MOUNT may expose to the guest, as\n"
-	        "a semicolon-separated list (unset by default). Paths with symlink\n"
-	        "components are rejected. For security, this setting is only honored\n"
-	        "in the primary config file; -conf files and command line overrides\n"
-	        "are ignored.");
+	        "Host directories that MOUNT may expose as a drive while the webserver\n"
+	        "is enabled, as a semicolon-separated list of up to 5 entries (unset by\n"
+	        "default). Folders inside the conf anchor are allowed as well: the\n"
+	        "folder of the last -conf file, or of a dosbox.conf in the start\n"
+	        "folder. dosbox-automation's own config, data and cache folders stay\n"
+	        "closed inside both. $HOME, %%USERPROFILE%% and $XDG_DATA_HOME are\n"
+	        "expanded; paths with symlink components are rejected. Only the\n"
+	        "primary config file sets this; -conf files and command line\n"
+	        "overrides are ignored.");
 
 	auto mount_image_roots = section.AddString("mount_allowed_image_roots",
 	                                           OnlyAtStart,
 	                                           "");
 	mount_image_roots->SetHelp(
-	        "Directories that floppy and CD images may be mounted or swapped\n"
-	        "from, as a semicolon-separated list (unset by default). Follows the\n"
-	        "same rules as mount_allowed_bases: only the primary config file is\n"
-	        "honored.");
+	        "Host directories that files may be mounted from while the webserver\n"
+	        "is enabled: floppy, hard disk and CD images, archives, and the disks\n"
+	        "that BOOT and the drive swap load. A semicolon-separated list of up\n"
+	        "to 5 entries (unset by default); the conf anchor counts as well. A\n"
+	        "folder listed only in mount_allowed_bases does not open the files in\n"
+	        "it. Same expansion, symlink and primary config rules as\n"
+	        "mount_allowed_bases.");
 }
 
 } // namespace Webserver

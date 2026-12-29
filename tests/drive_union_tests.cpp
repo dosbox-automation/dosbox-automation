@@ -592,19 +592,33 @@ TEST_F(UnionDriveTest, APlantedLinkInTheSidecarIsNeverWrittenThrough)
 }
 #endif
 
-TEST_F(UnionDriveTest, TheRecordIsWrittenOnUnmountAndByFlushAll)
+TEST_F(UnionDriveTest, TheRecordIsWrittenOnUnmount)
 {
 	ASSERT_TRUE(DOS_UnlinkFile("Z:\\README.TXT"));
-	UnionDrive::FlushAll();
+	Drives.at(25) = nullptr;
+	union_drive.reset(); // the destructor writes
+	const auto record = SidecarRecord::Load(sidecar / SidecarTomlName,
+	                                        &record_error);
+	ASSERT_TRUE(record) << record_error;
+	EXPECT_EQ(record->changes.size(), 1u);
+	EXPECT_EQ(UnionDrive::LiveUnions(), 0);
+}
+
+// quit_func's flush is the last: the destructor runs during static
+// destruction, after the logger and the sidecar lock, and writes nothing.
+TEST_F(UnionDriveTest, TheExitFlushIsTheLastRecordWrite)
+{
+	ASSERT_TRUE(DOS_UnlinkFile("Z:\\README.TXT"));
+	UnionDrive::FlushAtExit();
 	auto record = SidecarRecord::Load(sidecar / SidecarTomlName, &record_error);
 	ASSERT_TRUE(record) << record_error;
 	EXPECT_EQ(record->changes.size(), 1u);
 	ASSERT_TRUE(DOS_UnlinkFile("Z:\\SAVE.DAT"));
 	Drives.at(25) = nullptr;
-	union_drive.reset(); // the destructor writes
+	union_drive.reset();
 	record = SidecarRecord::Load(sidecar / SidecarTomlName, &record_error);
 	ASSERT_TRUE(record) << record_error;
-	EXPECT_EQ(record->changes.size(), 2u);
+	EXPECT_EQ(record->changes.size(), 1u);
 	EXPECT_EQ(UnionDrive::LiveUnions(), 0);
 }
 

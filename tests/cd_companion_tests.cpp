@@ -16,6 +16,10 @@
 #include <string>
 #include <vector>
 
+#if defined(WIN32)
+#include <windows.h>
+#endif
+
 namespace {
 
 void Touch(const std_fs::path& path, const size_t bytes = 2048)
@@ -92,6 +96,43 @@ TEST_F(CdCompanionTest, ALowercaseFileAnswersAnUppercaseName)
 	EXPECT_EQ(r->rewritten, !case_insensitive_fs);
 }
 
+#if defined(WIN32)
+// A ripper on Windows names its files in the system's ANSI code page; under
+// the UTF-8 manifest that is not the process code page.
+TEST_F(CdCompanionTest, ANameInTheCuesOwnBytesIsTakenAsWritten)
+{
+	const auto host = images / std_fs::path(u8"Pfütze.bin");
+	Touch(host);
+	DWORD code_page = 0;
+	GetLocaleInfoEx(LOCALE_NAME_SYSTEM_DEFAULT,
+	                LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+	                reinterpret_cast<LPWSTR>(&code_page),
+	                sizeof(code_page) / sizeof(wchar_t));
+	const std::wstring wide = L"Pfütze.bin";
+	std::string name(wide.size() * 4, '\0');
+	BOOL lossy        = FALSE;
+	const auto length = code_page == 0 || code_page == CP_UTF8
+	                          ? 0
+	                          : WideCharToMultiByte(code_page,
+	                                                WC_NO_BEST_FIT_CHARS,
+	                                                wide.c_str(),
+	                                                static_cast<int>(wide.size()),
+	                                                name.data(),
+	                                                static_cast<int>(name.size()),
+	                                                nullptr,
+	                                                &lossy);
+	if (length <= 0 || lossy) {
+		GTEST_SKIP() << "the system code page " << code_page
+		             << " cannot write the name";
+	}
+	name.resize(static_cast<size_t>(length));
+	ASSERT_NE(name, "Pf\xC3\xBCtze.bin") << "not a test of the second reading";
+	const auto r = Resolve(name);
+	ASSERT_TRUE(r) << why;
+	EXPECT_EQ(r->path, std_fs::canonical(host));
+	EXPECT_FALSE(r->rewritten);
+}
+#else
 // A cue written on Windows names its files in the ANSI code page; those
 // bytes are not UTF-8 and must reach the host as they are.
 TEST_F(CdCompanionTest, ANameInTheCuesOwnBytesIsTakenAsWritten)
@@ -105,6 +146,21 @@ TEST_F(CdCompanionTest, ANameInTheCuesOwnBytesIsTakenAsWritten)
 	ASSERT_TRUE(r) << why;
 	EXPECT_EQ(r->path, std_fs::canonical(images / name));
 	EXPECT_FALSE(r->rewritten);
+}
+#endif
+
+// Whatever bytes a cue carries, the answer is a file or a reason.
+TEST_F(CdCompanionTest, NoNameMakesTheResolverThrow)
+{
+	Touch(images / "GAME.BIN");
+	for (const auto* name :
+	     {"\xFF\xFE\x81.bin", "\xC3(.bin", "\x80", "GAME\xA0.BIN"}) {
+		EXPECT_NO_THROW({
+			const auto r = Resolve(name);
+			EXPECT_TRUE(r || !why.empty())
+			        << testing::PrintToString(name);
+		});
+	}
 }
 
 TEST_F(CdCompanionTest, ADosPathFromARipMapsToTheFileBeside)
@@ -126,6 +182,18 @@ TEST_F(CdCompanionTest, DotNamedAndReservedCompanionsAreRefused)
 	EXPECT_FALSE(Resolve("."));
 	EXPECT_FALSE(Resolve("NUL.BIN"));
 	EXPECT_FALSE(Resolve("com1"));
+}
+
+// The host's calls stop at a NUL and would open the file before it.
+TEST_F(CdCompanionTest, ANameHoldingANulIsRefusedWithAReason)
+{
+	Touch(images / "GAME.BIN");
+	for (const auto& name : {std::string("GAME.BIN\0x", 10),
+	                         std::string("C:\\RIPS\\GAME.BIN\0", 17),
+	                         std::string("\0GAME.BIN", 9)}) {
+		EXPECT_FALSE(Resolve(name)) << testing::PrintToString(name);
+		EXPECT_NE(why.find("NUL"), std::string::npos) << why;
+	}
 }
 
 TEST_F(CdCompanionTest, ADirectoryIsNotACompanion)

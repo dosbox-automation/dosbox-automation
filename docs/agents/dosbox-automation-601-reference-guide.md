@@ -102,7 +102,7 @@ Errors: besides 401 and 503 (below). Full shapes: `/openapi.json`, Swagger at
 | POST | `/memory/free` | {addr} | empty | 400 409 |
 | POST | `/memory/freeze` | {address, value, width} | address, status, value, width | 400 409 |
 | GET | `/memory/freeze` |  | count, freezes |  |
-| DELETE | `/memory/freeze` | {address} | status | 404 |
+| DELETE | `/memory/freeze` | {address}; from 0.86.0 also ?address= | status | 400 404 |
 | GET | `/cpu/state` |  | registers |  |
 | PUT | `/cpu/register` | {register, value} | register, status, value | 400 |
 | GET | `/cpu/cycles` |  | auto_adjust, current_max, mode, pmode, protected_mode, protected_mode_auto, real_mode, throttle |  |

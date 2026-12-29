@@ -117,7 +117,7 @@ All of them take effect only at start. Inside DOS, `CONFIG -set` refuses them:
 
 | Variable | Effect |
 |---|---|
-| `SDL_VIDEODRIVER=offscreen` | no window; frames, text and rendered capture still work (on macOS unshaded, see 101) |
+| `SDL_VIDEODRIVER=offscreen` | no window; frames, text and rendered capture still work (on macOS unshaded, see 101). Unasked on a host without a display server |
 | `SDL_AUDIODRIVER=dummy` | no sound device; audio capture still records |
 
 ## What changes at runtime and what does not

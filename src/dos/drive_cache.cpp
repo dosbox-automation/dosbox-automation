@@ -140,6 +140,11 @@ uint16_t DOS_Drive_Cache::GetFreeID(CFileInfo* dir) {
 	return 0;
 }
 
+void DOS_Drive_Cache::SetEntryFilter(std::function<bool(const std::string&)> hides)
+{
+	entry_filter = std::move(hides);
+}
+
 void DOS_Drive_Cache::SetBaseDir(const char *baseDir)
 {
 	if (is_empty(baseDir))
@@ -793,6 +798,10 @@ bool DOS_Drive_Cache::ReadDir(uint16_t id, char* &result) {
 			return a.name < b.name;
 		});
 		for (const auto& e : entries) {
+			if (entry_filter && e.name != "." && e.name != ".." &&
+			    entry_filter(dirPath + e.name)) {
+				continue;
+			}
 			CreateEntry(dirSearch[id], e.name.c_str(), e.is_dir);
 		}
 

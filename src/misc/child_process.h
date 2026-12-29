@@ -7,7 +7,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -15,18 +17,35 @@
 struct SDL_Process;
 struct SDL_IOStream;
 
-// A child with piped stdin and stdout over SDL3's process API, for the
-// archive helper (design D15). A read that passes its deadline kills the
-// child: that is the engine's answer to a hang.
+// The command line that hands argv to a Windows child, an argument quoted only
+// when its C runtime would need it (Microsoft, "Parsing C command-line
+// arguments"). Nothing for an empty argv, a quote in argv[0] or any NUL.
+std::optional<std::string> WindowsCommandLine(const std::vector<std::string>& argv);
+
+#if defined(WIN32)
+// Starts argv as a program of its own, such as a browser: no engine handle,
+// outside the engine's job, so it outlives the engine. The child gets only
+// the variables in environment. False with detail on failure.
+bool StartDetachedProcess(const std::vector<std::string>& argv,
+                          const std::map<std::string, std::string>& environment,
+                          std::string* detail);
+#endif
+
+// A child with piped stdin and stdout: SDL3 on POSIX, our own spawn on
+// Windows (ada-05fj). A read past its deadline kills the child, the engine's
+// answer to a hang.
 class ChildProcess {
 public:
 	// Socket: the child's stdin is a Unix socket pair end, so a
 	// descriptor rides with a frame (SDL closes every other descriptor
 	// in the child). On Windows both kinds are the same pipe.
 	enum class StdinKind { Pipe, Socket };
+	// inherit: the only handles a Windows child gets besides its stdio
+	// (the archive handle); nothing elsewhere.
 	static std::unique_ptr<ChildProcess> Start(
 	        const std::vector<std::string>& argv, std::string* detail,
-	        StdinKind stdin_kind = StdinKind::Pipe);
+	        StdinKind stdin_kind              = StdinKind::Pipe,
+	        const std::vector<void*>& inherit = {});
 	~ChildProcess(); // kills the child if it still runs
 
 	ChildProcess(const ChildProcess&)            = delete;
@@ -53,15 +72,16 @@ private:
 	ReadState ReadSome(uint8_t* out, size_t size, size_t& got);
 	void WaitReadable(std::chrono::milliseconds budget);
 
-	SDL_Process* process = nullptr;
-	SDL_IOStream* input  = nullptr; // the child's stdin
-	// The child's stdout, read past SDL: SDL 3.4.8's Windows stream drops
-	// read-ahead bytes when a later ReadFile finds the pipe empty.
 #if defined(WIN32)
-	void* output_handle = nullptr;
+	// Our ends of the pipes are PIPE_NOWAIT, as SDL made them.
+	void* process_handle = nullptr;
+	void* input_handle   = nullptr; // we write; the child reads it as stdin
+	void* output_handle  = nullptr;
 #else
-	int output_fd = -1;
-	int input_fd  = -1; // POSIX socket stdin: our end
+	SDL_Process* process = nullptr;
+	SDL_IOStream* input  = nullptr; // the child's stdin over a pipe
+	int output_fd        = -1;
+	int input_fd         = -1; // socket stdin: our end
 #endif
 };
 

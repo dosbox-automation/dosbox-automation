@@ -25,6 +25,7 @@
 #include "dos/dos.h"
 #include "dos/dos_names.h"
 #include "dos/dos_system.h"
+#include "dos/programs/mount_policy.h"
 
 // GCC throws a warning about non-virtual destructor for std::enable_shared_from_this
 // This is normally a helpful warning. Ex: If DOS_Drive had a non-virtual destructor, it would be a problem.
@@ -71,6 +72,8 @@ public:
 	static char *GetDrivePosition(int drive);
 
 	static void Init();
+	// Drops every drive's images, as DOS clears its drives.
+	static void ReleaseAll();
 
 private:
 	static drive_infos_t drive_infos;
@@ -119,6 +122,11 @@ protected:
 	struct {
 		char srch_dir[CROSS_LEN] = "";
 	} srchInfo[MAX_OPENDIRS];
+
+	// The engine's own folders and files below basedir (ada-g2q4).
+	MountPolicy::HiddenPaths hidden_paths = {};
+	// A host path that does not convert counts as hidden.
+	bool IsHidden(const std::string& host_path) const;
 
 private:
 	void MaybeLogFilesystemProtection(const std::string& filename);
@@ -700,8 +708,9 @@ public:
 	// Writes the record now when it is dirty. Also runs two seconds
 	// after the last change and at unmount.
 	bool Flush(std::string* error);
-	// Every live union's Flush, for quit_func.
-	static void FlushAll();
+	// Every live union's Flush, for quit_func, and the last: after it a
+	// union writes and logs nothing.
+	static void FlushAtExit();
 	static int LiveUnions();
 
 	const ArchiveMount::SidecarRecord& Record() const;
@@ -814,6 +823,8 @@ public:
 
 private:
 	char overlaydir[CROSS_LEN];
+	// The overlay folder's own name for dos_name lies in a hidden path.
+	bool OverlayHides(const char* dos_name) const;
 	bool Sync_leading_dirs(const char* dos_filename);
 	void add_DOSname_to_cache(const char* name);
 	void remove_DOSname_from_cache(const char* name);

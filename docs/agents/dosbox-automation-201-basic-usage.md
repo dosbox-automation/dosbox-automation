@@ -97,6 +97,8 @@ export DOSBOX_API_TOKEN=$TOKEN    # dosboxctl; another port: export DOSBOX_PORT=
   then release.
 - Timing: `delay_ms` = ms after the previous event; `t` = ms from the start of
   the list. Not both in one event. Neither: same moment as the previous one.
+- Pause: an event with only a time, `{"delay_ms": 900}`. Also as the last event.
+  0.85.1 quits on it: there, put `delay_ms` on the next event.
 - Combination (Ctrl+C): press `KBD_leftctrl`, press `KBD_c`, release `KBD_c`,
   release `KBD_leftctrl`.
 - Names always with `KBD_` (bare `esc`: 400 `Unknown key: esc`). dosboxctl adds it.

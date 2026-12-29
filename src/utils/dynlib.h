@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText:  2024-2025 The DOSBox Staging Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #ifndef DOSBOX_DYNLIB_H
 #define DOSBOX_DYNLIB_H
@@ -52,7 +53,17 @@ inline std::string get_last_error_string()
 // a reference to it.
 inline dynlib_handle dynlib_open(const std_fs::path& path) noexcept
 {
-	auto result = LoadLibraryA(path.string().c_str());
+	// A relative name goes through the DLL search order, which reaches the
+	// working folder and PATH: a planted DLL would run (ada-qcmf).
+	if (!path.is_absolute()) {
+		LOG_ERR("DYNLIB: Refusing '%s': not an absolute path",
+		        path.string().c_str());
+		return nullptr;
+	}
+	auto result = LoadLibraryExW(path.c_str(),
+	                             nullptr,
+	                             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+	                                     LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 	if (result == nullptr) {
 		LOG_ERR("DYNLIB: Error opening '%s', details: %s",
 		        path.string().c_str(),

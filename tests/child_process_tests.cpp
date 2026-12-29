@@ -10,7 +10,9 @@
 #include <filesystem>
 #include <thread>
 
-#if !defined(WIN32)
+#if defined(WIN32)
+#include <windows.h>
+#else
 #include <csignal>
 #include <sys/types.h>
 #include <unistd.h>
@@ -19,6 +21,7 @@
 #include "archive_fixtures.h"
 #include "dos/archive/descriptor.h"
 #include "dos/archive/helper_protocol.h"
+#include "inheritance_probe.h"
 #include "test_temp_dir.h"
 
 using namespace std::chrono;
@@ -190,6 +193,61 @@ TEST(ChildProcess, AnEmptyArgvIsRefused)
 	EXPECT_EQ(detail, "no program to start");
 }
 
+TEST(WindowsCommandLine, AnArgumentIsQuotedOnlyWhenItNeedsIt)
+{
+	EXPECT_EQ(WindowsCommandLine(
+	                  {R"(C:\Program Files\helper.exe)", "--limit", "64"}),
+	          R"("C:\Program Files\helper.exe" --limit 64)");
+	EXPECT_EQ(WindowsCommandLine({"helper.exe", ""}), R"(helper.exe "")");
+	EXPECT_EQ(WindowsCommandLine({"h.exe", "a b", "a\tb", "a\nb"}),
+	          "h.exe \"a b\" \"a\tb\" \"a\nb\"");
+}
+
+// cmd.exe reads its own command line and takes a quoted "/c" for no switch.
+TEST(WindowsCommandLine, ACmdSwitchStaysBare)
+{
+	EXPECT_EQ(WindowsCommandLine({"cmd.exe", "/c", "echo hi>out.txt"}),
+	          R"(cmd.exe /c "echo hi>out.txt")");
+}
+
+TEST(WindowsCommandLine, AQuoteInAnArgumentIsEscaped)
+{
+	EXPECT_EQ(WindowsCommandLine({"h.exe", R"(a"b)"}), R"(h.exe "a\"b")");
+	EXPECT_EQ(WindowsCommandLine({"h.exe", R"(" --test-hooks ")"}),
+	          R"(h.exe "\" --test-hooks \"")");
+}
+
+TEST(WindowsCommandLine, BackslashesDoubleOnlyBeforeAQuote)
+{
+	EXPECT_EQ(WindowsCommandLine({"h.exe", R"(C:\games\doom.zip)"}),
+	          R"(h.exe C:\games\doom.zip)");
+	EXPECT_EQ(WindowsCommandLine({"h.exe", R"(a\"b)"}), R"(h.exe "a\\\"b")");
+	EXPECT_EQ(WindowsCommandLine({"h.exe", R"(a\\"b)"}), R"(h.exe "a\\\\\"b")");
+}
+
+// A backslash at the end of a quoted argument would otherwise escape the
+// closing quote and glue the next argument on; unquoted it stays literal.
+TEST(WindowsCommandLine, TrailingBackslashesDoubleBeforeTheClosingQuote)
+{
+	EXPECT_EQ(WindowsCommandLine({"h.exe", R"(C:\my games\)", "--test-hooks"}),
+	          R"(h.exe "C:\my games\\" --test-hooks)");
+	EXPECT_EQ(WindowsCommandLine({"h.exe", R"(\\)"}), R"(h.exe \\)");
+}
+
+TEST(WindowsCommandLine, TheProgramNameIsNeverEscaped)
+{
+	EXPECT_EQ(WindowsCommandLine({R"(C:\tools\)"}), R"(C:\tools\)");
+	EXPECT_EQ(WindowsCommandLine({R"(C:\my tools\)"}), R"("C:\my tools\")");
+	EXPECT_FALSE(WindowsCommandLine({R"(C:\a"b.exe)"}));
+}
+
+TEST(WindowsCommandLine, WhatCannotBePassedIsRefused)
+{
+	EXPECT_FALSE(WindowsCommandLine({}));
+	EXPECT_FALSE(WindowsCommandLine({std::string("h.exe\0x", 7)}));
+	EXPECT_FALSE(WindowsCommandLine({"h.exe", std::string("a\0b", 3)}));
+}
+
 #if !defined(WIN32)
 // More than a pipe holds, to a child that reads late: the write fills the
 // pipe, gets partial and not-ready answers, and must still complete.
@@ -329,5 +387,111 @@ TEST(ChildProcess, TheHelperDiesWithItsParent)
 	if (!gone) {
 		kill(helper_pid, SIGKILL);
 	}
+}
+#endif
+
+#if defined(WIN32)
+// The engine opens files the CRT makes inheritable; a helper holding one keeps
+// it from being deleted or rewritten while the helper runs (ada-05fj).
+TEST(ChildProcess, AnInheritableEngineHandleStaysInTheEngine)
+{
+	const auto dir = TestTempDir::MakeUnique("child_inherit_");
+	ASSERT_FALSE(dir.empty());
+	const auto file            = dir / "held.bin";
+	auto inheritable           = SECURITY_ATTRIBUTES{};
+	inheritable.nLength        = sizeof(inheritable);
+	inheritable.bInheritHandle = TRUE;
+	const HANDLE ours          = CreateFileW(file.c_str(),
+                                        GENERIC_WRITE,
+                                        FILE_SHARE_READ,
+                                        &inheritable,
+                                        CREATE_ALWAYS,
+                                        FILE_ATTRIBUTE_NORMAL,
+                                        nullptr);
+	ASSERT_NE(ours, INVALID_HANDLE_VALUE);
+	auto child = StartHelper();
+	ASSERT_TRUE(child);
+	CloseHandle(ours);
+
+	const HANDLE exclusive = CreateFileW(file.c_str(),
+	                                     GENERIC_WRITE,
+	                                     0,
+	                                     nullptr,
+	                                     OPEN_EXISTING,
+	                                     FILE_ATTRIBUTE_NORMAL,
+	                                     nullptr);
+	const auto error       = GetLastError();
+	EXPECT_NE(exclusive, INVALID_HANDLE_VALUE) << "error " << error;
+	if (exclusive != INVALID_HANDLE_VALUE) {
+		CloseHandle(exclusive);
+	}
+	child.reset();
+	std::error_code ec = {};
+	std::filesystem::remove_all(dir, ec);
+}
+
+// A browser outlives the engine; one holding an engine handle keeps a capture
+// or a disk image locked for as long as it runs.
+TEST(StartDetachedProcess, AnInheritableEngineHandleStaysInTheEngine)
+{
+	using namespace InheritanceProbe;
+	const auto dir = TestTempDir::MakeUnique("detached_inherit_");
+	ASSERT_FALSE(dir.empty());
+	const auto short_dir = ShortPath(dir);
+	ASSERT_TRUE(short_dir) << dir.string();
+	const auto marker = std::filesystem::path(*short_dir) / "up.txt";
+	const auto file   = dir / "held.bin";
+	const HANDLE ours = OpenInheritable(file);
+	ASSERT_NE(ours, INVALID_HANDLE_VALUE);
+	auto detail        = std::string();
+	const auto started = StartDetachedProcess(
+	        {"cmd.exe", "/c", "echo up>" + marker.string() + " & ping -n 4 127.0.0.1 >nul"},
+	        ShellEnvironment(),
+	        &detail);
+	CloseHandle(ours);
+	ASSERT_TRUE(started) << detail;
+	// The child runs for three seconds after the marker; it is checked then.
+	ASSERT_TRUE(WaitForFile(marker, 10000ms));
+
+	EXPECT_TRUE(OpensExclusively(file));
+	std::error_code ec = {};
+	std::filesystem::remove_all(dir, ec);
+}
+
+TEST(StartDetachedProcess, TheChildGetsTheEnvironmentItIsHanded)
+{
+	using namespace InheritanceProbe;
+	const auto dir = TestTempDir::MakeUnique("detached_env_");
+	ASSERT_FALSE(dir.empty());
+	const auto short_dir = ShortPath(dir);
+	ASSERT_TRUE(short_dir) << dir.string();
+	const auto out = std::filesystem::path(*short_dir) / "env.txt";
+	auto detail    = std::string();
+	ASSERT_TRUE(StartDetachedProcess(
+	        {
+	                "cmd.exe", "/c", "echo %SJ_DETACHED_PROBE%>" + out.string()
+        },
+	        ShellEnvironment({{"SJ_DETACHED_PROBE", "from the engine"}}),
+	        &detail))
+	        << detail;
+	ASSERT_TRUE(WaitForFile(out, 10000ms));
+	std::this_thread::sleep_for(200ms);
+
+	auto text = std::string();
+	if (auto* f = std::fopen(out.string().c_str(), "rb")) {
+		char buffer[64] = {};
+		text.assign(buffer, std::fread(buffer, 1, sizeof(buffer), f));
+		std::fclose(f);
+	}
+	EXPECT_EQ(text, "from the engine\r\n");
+	std::error_code ec = {};
+	std::filesystem::remove_all(dir, ec);
+}
+
+TEST(StartDetachedProcess, AnEmptyArgvIsRefused)
+{
+	auto detail = std::string();
+	EXPECT_FALSE(StartDetachedProcess({}, {}, &detail));
+	EXPECT_EQ(detail, "no program to start");
 }
 #endif

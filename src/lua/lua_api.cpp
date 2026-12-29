@@ -71,7 +71,6 @@ static uint64_t CurrentFrame(lua_State* L)
 // -- Key name map (shared with webserver/input.cpp) --
 
 static const std::unordered_map<std::string, KBD_KEYS> key_name_map = {
-        {        "KBD_NONE",         KBD_NONE},
         {           "KBD_1",            KBD_1},
         {           "KBD_2",            KBD_2},
         {           "KBD_3",            KBD_3},

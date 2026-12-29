@@ -188,27 +188,39 @@ const TreeNode* ArchiveTree::Find(const std::string_view dos_path) const
 	return &nodes[static_cast<size_t>(found->second)];
 }
 
+std::optional<DriveFolderMember> AsDriveFolderMember(std::string_view utf8_path,
+                                                     const bool is_dir)
+{
+	while (utf8_path.ends_with('/')) {
+		utf8_path.remove_suffix(1);
+	}
+	const auto fold = [](const char c) {
+		return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	};
+	constexpr std::string_view Drives = "drives/";
+	if (utf8_path.size() < Drives.size() + 1 ||
+	    !std::equal(Drives.begin(),
+	                Drives.end(),
+	                utf8_path.begin(),
+	                [&](const char a, const char b) { return a == fold(b); })) {
+		return {};
+	}
+	const auto letter = fold(utf8_path[Drives.size()]);
+	const auto rest   = utf8_path.substr(Drives.size() + 1);
+	if (letter < 'a' || letter > 'y' ||
+	    (!rest.empty() && rest.front() != '/') || (rest.empty() && !is_dir)) {
+		return {};
+	}
+	return DriveFolderMember{letter,
+	                         utf8_path.substr(0, Drives.size() + 1),
+	                         rest.empty() ? rest : rest.substr(1)};
+}
+
 bool IsAutomountLayout(const std::vector<Entry>& entries)
 {
-	auto has_drives = false;
-	for (const auto& entry : entries) {
-		auto path = std::string_view(entry.utf8_path);
-		while (path.ends_with('/')) {
-			path.remove_suffix(1);
-		}
-		const auto slash = path.find('/');
-		auto head        = std::string(path.substr(0, slash));
-		std::transform(head.begin(), head.end(), head.begin(), [](const unsigned char c) {
-			return static_cast<char>(std::tolower(c));
-		});
-		if (head == "drives" && (slash != std::string_view::npos || entry.is_dir)) {
-			has_drives = true;
-		} else if (slash != std::string_view::npos || entry.is_dir ||
-		           !head.ends_with(".conf")) {
-			return false;
-		}
-	}
-	return has_drives;
+	return std::any_of(entries.begin(), entries.end(), [](const Entry& entry) {
+		return AsDriveFolderMember(entry.utf8_path, entry.is_dir).has_value();
+	});
 }
 
 std::string SoloRootDirectory(const std::vector<Entry>& entries)

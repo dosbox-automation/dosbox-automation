@@ -263,6 +263,8 @@ std_fs::path get_resource_path(const std_fs::path& subdir, const std_fs::path& n
 
 const std::vector<std_fs::path>& get_resource_parent_paths();
 
+// Every folder plugins may load from, existing or not.
+std::vector<std_fs::path> get_plugin_path_candidates();
 std::vector<std_fs::path> get_plugin_paths();
 
 std::vector<std_fs::path> get_directory_entries(

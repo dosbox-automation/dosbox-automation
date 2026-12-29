@@ -149,11 +149,11 @@ cls
 | Start, your name | `curl -s -H "$A" -X POST -H 'Content-Type: application/json' -d '{"path": "out.wav"}' $U/capture/audio/start` | `dosboxctl audio start out.wav` |
 | Stop, status | `-X POST $U/capture/audio/stop`, `$U/capture/audio/status` | `dosboxctl audio stop`, `dosboxctl audio status` |
 
-- The file goes into the capture directory: a bare name is taken there, a
-  path must lead into it, and an existing file or link is never overwritten.
-  The file is created at the start: else 403 `path must name a new file in the
-  capture folder`, never a recording elsewhere. The answer's
-  `path` is the full host path.
+- The file goes into the capture directory: the engine takes a bare name
+  there, a path must lead into it, and the engine never overwrites an
+  existing file or link. It creates the file at the start; anything else
+  answers 403 `path must name a new file in the capture folder`, never a
+  recording elsewhere. The answer's `path` is the full host path.
 - A start while one runs: 409 `Already capturing audio`; the file stays the
   first one. Stop with nothing running: 200.
 - Works headless with `SDL_AUDIODRIVER=dummy`.

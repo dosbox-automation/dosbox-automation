@@ -67,6 +67,20 @@ TEST_F(ConfAnchorTest, ACustomConfAnchorsAtItsFolder)
 	EXPECT_EQ(MountPolicy::ConfAnchor(), fs::canonical(tmp / "game"));
 }
 
+// The plugin folder below the working folder is hidden by every drive; it
+// must not cost a game started from its own folder the anchor.
+TEST_F(ConfAnchorTest, AConfInTheWorkingFolderKeepsItsAnchor)
+{
+	const auto game   = WriteConf(tmp / "game" / "game.conf");
+	const auto before = fs::current_path();
+	fs::current_path(tmp / "game");
+	const auto parsed = control->ParseConfigFile("custom", game.string());
+	const auto anchor = MountPolicy::ConfAnchor();
+	fs::current_path(before);
+	ASSERT_TRUE(parsed);
+	EXPECT_EQ(anchor, fs::canonical(tmp / "game"));
+}
+
 TEST_F(ConfAnchorTest, ALocalConfAnchorsAtItsFolder)
 {
 	const auto local = WriteConf(tmp / "here" / "dosbox.conf");

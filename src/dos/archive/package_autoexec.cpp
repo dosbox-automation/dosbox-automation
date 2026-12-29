@@ -509,17 +509,39 @@ bool MountsADrive(const std::string_view line)
 	return DriveLine(line).has_value();
 }
 
-bool MountsWithoutLetter(const std::string_view line, const std::string_view path)
+namespace {
+
+bool MountsFrom(const MountWords& parsed, const std::string_view path)
 {
-	const auto parsed = DriveLine(line);
-	if (!parsed || parsed->letter || path.empty()) {
+	if (path.empty()) {
 		return false;
 	}
 	// The rewrite writes the path as Quoted does.
 	const auto quoted = Quoted(path);
-	return std::any_of(parsed->paths.begin(), parsed->paths.end(), [&](const size_t i) {
-		return Unquoted(parsed->words[i]) == Unquoted(quoted);
+	return std::any_of(parsed.paths.begin(), parsed.paths.end(), [&](const size_t i) {
+		return Unquoted(parsed.words[i]) == Unquoted(quoted);
 	});
+}
+
+} // namespace
+
+bool MountsWithoutLetter(const std::string_view line, const std::string_view path)
+{
+	const auto parsed = DriveLine(line);
+	return parsed && !parsed->letter && MountsFrom(*parsed, path);
+}
+
+bool TakesTheSidecar(const std::string_view line, const std::string_view archive)
+{
+	const auto parsed = DriveLine(line);
+	if (!parsed || !MountsFrom(*parsed, archive)) {
+		return false;
+	}
+	return std::none_of(parsed->words.begin(),
+	                    parsed->words.end(),
+	                    [](const auto& word) {
+		                    return Lower(word) == "-nosidecar";
+	                    });
 }
 
 std::optional<std::string> RewriteLine(const std::string& line,

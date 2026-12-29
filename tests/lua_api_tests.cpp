@@ -117,6 +117,15 @@ TEST_F(LuaApiTest, KeyInvalidNameErrors)
 	          std::string::npos);
 }
 
+// KBD_NONE has no scan code; sending it ended the engine (ada-qpgf).
+TEST_F(LuaApiTest, KeyNoneIsNotAKeyName)
+{
+	auto state = RunToCompletion("dosbox.key('KBD_NONE', true)");
+	EXPECT_EQ(state, Lua::ScriptState::Error);
+	EXPECT_NE(coroutine.ErrorMessage().find("unknown key name"),
+	          std::string::npos);
+}
+
 TEST_F(LuaApiTest, KeyMissingPressedErrors)
 {
 	auto state = RunToCompletion("dosbox.key('KBD_enter')");

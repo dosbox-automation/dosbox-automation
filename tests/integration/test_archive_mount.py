@@ -138,7 +138,8 @@ def test_sequential_archive_is_unpacked_unless_refused(dosbox_e2e, tmp_path):
         conf_dir=tmp_path / "game",
         settings=settings_for(tmp_path),
     )
-    text = wait_text(inst2.client, "hi")
+    # The readme's line alone: "hi" is also in the echoed path ("archive").
+    text = wait_text(inst2.client, "\nhi\n")
     assert "cannot be read in place" in text, text
 
 
@@ -390,8 +391,9 @@ def build_program_zip(path: Path, programs: dict[str, bytes]) -> Path:
     return path
 
 
-def run_to_exit(tmp_path: Path, args: list[str]) -> int:
-    """The engine without the webserver, which it would leave at once."""
+def run_to_exit(tmp_path: Path, args: list[str], log: Path | None = None) -> int:
+    """The engine without the webserver, which it would leave at once; its
+    log goes to `log` when one is given."""
     import os
     import subprocess
 
@@ -404,8 +406,9 @@ def run_to_exit(tmp_path: Path, args: list[str]) -> int:
            "--set", f"archive_cache_path={tmp_path / 'cache'}",
            "--set", f"archive_sidecar_path={tmp_path / 'saves'}",
            *args]
-    done = subprocess.run(cmd, env=env, cwd=tmp_path, timeout=60,  # nosec B603 - our engine
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with (log.open("wb") if log else open(os.devnull, "wb")) as err:
+        done = subprocess.run(cmd, env=env, cwd=tmp_path, timeout=60,  # nosec B603 - our engine
+                              stdout=subprocess.DEVNULL, stderr=err)
     return done.returncode
 
 
@@ -684,3 +687,43 @@ def test_a_spelled_chain_mounts_the_inner_archive_as_the_drive(dosbox_e2e, tmp_p
     assert "Entering" not in text, text  # spelled, not the house rule
     assert sha256(zip_path) == before
     inst.shutdown()
+
+
+def test_a_changed_archive_says_how_its_old_sidecar_is_reused(dosbox_e2e):
+    """While the webserver runs, -sidecar on the old folder under saves is
+    refused (an engine folder); a copy in an allowed folder is not."""
+    import shutil
+    import tempfile
+    import zipfile
+
+    with tempfile.TemporaryDirectory(prefix="sc") as folder:
+        root = Path(folder).resolve()
+        game = root / "g"
+        game.mkdir()
+        archive = game / "game.zip"
+        settings = {"archive_cache_path": str(root / "cache"),
+                    "archive_sidecar_path": str(root / "saves")}
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("A.TXT", "a")
+        inst = dosbox_e2e(autoexec_lines=[f"mount c {archive}", "echo saved> c:\\save.txt"],
+                          conf_dir=game, settings=settings)
+        deadline = time.monotonic() + 15
+        while not list((root / "saves").rglob("SAVE.TXT")):
+            assert time.monotonic() < deadline, "no save in the sidecar"
+            time.sleep(0.2)
+        old = list((root / "saves").rglob("SAVE.TXT"))[0].parent
+        inst.shutdown()
+
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("A.TXT", "b")
+        inst2 = dosbox_e2e(autoexec_lines=[f"mount c {archive}"], conf_dir=game,
+                           settings=settings)
+        text = wait_text(inst2.client, "new sidecar was created")
+        assert "while the webserver runs" in " ".join(text.split()), text
+        inst2.shutdown()
+
+        shutil.copytree(old, game / "OLD")
+        inst3 = dosbox_e2e(autoexec_lines=[f"mount c {archive} -sidecar {game / 'OLD'}",
+                                           "type c:\\save.txt"],
+                           conf_dir=game, settings=settings)
+        wait_text(inst3.client, "\nsaved\n")

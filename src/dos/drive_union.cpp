@@ -136,7 +136,7 @@ private:
 // Live unions by id, for the delayed write's handler and quit_func.
 std::unordered_map<uint32_t, UnionDrive*>& Registry()
 {
-	// Never destroyed: FlushAll runs from quit_func after static
+	// Never destroyed: FlushAtExit runs from quit_func after static
 	// destruction has begun, and drive_infos outlives this unit.
 	static auto* registry = new std::unordered_map<uint32_t, UnionDrive*>();
 	return *registry;
@@ -176,6 +176,8 @@ struct UnionDrive::Impl {
 	SidecarRecord record                                  = {};
 	bool dirty                                            = false;
 	bool armed                                            = false;
+	// Its destructor runs after the logger and the sidecar lock are gone.
+	bool closed_at_exit                                   = false;
 	uint32_t id                                           = 0;
 	char letter                                           = 'C';
 	uint64_t sidecar_generation                           = 0;
@@ -353,7 +355,7 @@ UnionDrive::UnionDrive() : impl(std::make_unique<Impl>()) {}
 UnionDrive::~UnionDrive()
 {
 	auto error = std::string();
-	if (!Flush(&error)) {
+	if (!impl->closed_at_exit && !Flush(&error)) {
 		augra::log_warn(LogComponent,
 		                "record write at unmount failed: %s",
 		                error.c_str());
@@ -423,7 +425,7 @@ bool UnionDrive::Flush(std::string* error)
 	return true;
 }
 
-void UnionDrive::FlushAll()
+void UnionDrive::FlushAtExit()
 {
 	for (auto& [id, drive] : Registry()) {
 		auto error = std::string();
@@ -432,6 +434,7 @@ void UnionDrive::FlushAll()
 			                "record write at exit failed: %s",
 			                error.c_str());
 		}
+		drive->impl->closed_at_exit = true;
 	}
 }
 

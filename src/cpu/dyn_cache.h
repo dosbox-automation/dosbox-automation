@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText:  2020-2026 The DOSBox Staging Team
 // SPDX-FileCopyrightText:  2002-2021 The DOSBox Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #include <cassert>
 #include <cerrno>
@@ -887,18 +888,22 @@ static inline void dyn_mem_set_access([[maybe_unused]] void *ptr,
 #elif defined(HAVE_MPROTECT)
 	dyn_mem_adjust(ptr, size);
 	const int flags = (execute ? PROT_EXEC : PROT_WRITE) | PROT_READ;
-	[[maybe_unused]] const int mp_res = mprotect(ptr, size, flags);
-	assert(mp_res == 0);
+	// A page left as it was would fault at the next write or jump into it.
+	if (mprotect(ptr, size, flags) != 0) {
+		E_Exit("DYNCACHE: Failed making cache memory %s because: %s",
+		       execute ? "executable" : "writable",
+		       strerror(errno));
+	}
 
 #elif defined(WIN32)
-	if (CPU_UseRwxMemProtect)
-		return; // the cache block is already marked RWX
 	dyn_mem_adjust(ptr, size);
 	DWORD old_protect = 0;
 	const DWORD flags = (execute ? PAGE_EXECUTE_READ : PAGE_READWRITE);
-	[[maybe_unused]] const auto vp_res = VirtualProtect(ptr, size, flags,
-	                                                    &old_protect);
-	assert(vp_res != 0);
+	if (!VirtualProtect(ptr, size, flags, &old_protect)) {
+		E_Exit("DYNCACHE: Failed making cache memory %s, error %lu",
+		       execute ? "executable" : "writable",
+		       GetLastError());
+	}
 #else
 #error "no dynamic memory protection on this platform: please report this"
 #endif
@@ -940,8 +945,6 @@ static inline void dyn_cache_invalidate([[maybe_unused]] void *ptr,
 #endif
 		sys_icache_invalidate(ptr, size);
 #elif defined(WIN32)
-	        if (CPU_UseRwxMemProtect)
-		return;
 	FlushInstructionCache(GetCurrentProcess(), ptr, size);
 #else
 #error "Don't know how to clear the cache on this platform: please report this"
@@ -967,21 +970,31 @@ static void cache_init(bool enable) {
 		if (cache_code_start_ptr == nullptr) {
 			// allocate the code cache memory
 #if defined (WIN32)
-			LPVOID lp_vmem = nullptr;
-			if (CPU_UseRwxMemProtect) {
-				lp_vmem = VirtualAlloc(nullptr, cache_code_size,
-				                       MEM_COMMIT,
-				                       PAGE_EXECUTE_READWRITE); // all operations allowed
-			} else {
-				lp_vmem = VirtualAlloc(nullptr, cache_code_size,
-				                       MEM_COMMIT | MEM_RESERVE,
-				                       PAGE_READWRITE); // needs on-going management
+			// Never writable and executable at once (ada-v82o):
+			// dyn_mem_set_access switches each block.
+			const LPVOID lp_vmem = VirtualAlloc(nullptr,
+			                                    cache_code_size,
+			                                    MEM_COMMIT | MEM_RESERVE,
+			                                    PAGE_READWRITE);
+			if (!lp_vmem) {
+				E_Exit("DYNCACHE: Failed allocating cache memory, error %lu",
+				       GetLastError());
 			}
-			assert(lp_vmem);
 			cache_code_start_ptr = static_cast<uint8_t *>(lp_vmem);
 #elif defined(HAVE_MMAP)
 			int map_flags = MAP_PRIVATE | MAP_ANON;
+#if C_PER_PAGE_W_OR_X && defined(HAVE_MPROTECT) && \
+        !defined(HAVE_PTHREAD_WRITE_PROTECT_NP)
+			// mprotect() gives a page write or execute access as the
+			// core needs it, so the mapping starts without execute.
+			int prot_flags = PROT_READ | PROT_WRITE;
+#if defined(PROT_MAX)
+			// FreeBSD mmap(2): the most that mprotect() may grant later
+			prot_flags |= PROT_MAX(PROT_READ | PROT_WRITE | PROT_EXEC);
+#endif
+#else
 			int prot_flags = PROT_READ | PROT_WRITE | PROT_EXEC;
+#endif
 #if defined(HAVE_MAP_JIT)
 			map_flags |= MAP_JIT;
 #endif
@@ -1010,8 +1023,10 @@ static void cache_init(bool enable) {
 			block->cache.next = nullptr; // last block in the list
 		}
 
-		auto cache_addr = static_cast<void *>(cache_code);
-		constexpr size_t cache_bytes = CACHE_MAXSIZE;
+		// The link blocks go into the page below cache_code. From one
+		// byte into it, both forms of dyn_mem_adjust() start at that page.
+		auto cache_addr = static_cast<void*>(cache_code_link_blocks + 1);
+		constexpr size_t cache_bytes = HostPageSize - 1 + CACHE_MAXSIZE;
 
 		dyn_mem_write(cache_addr, cache_bytes);
 

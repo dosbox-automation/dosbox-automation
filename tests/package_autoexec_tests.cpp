@@ -419,6 +419,29 @@ TEST(PackageAutoexec, ALetterlessLineMountsThePathItself)
 	                                 "/games/a.zip"));
 }
 
+// The archive has one sidecar, and a drive of the archive itself takes it
+// unless the line says -nosidecar.
+TEST(PackageAutoexec, ALineMountingTheArchiveItselfTakesItsSidecar)
+{
+	using PackageAutoexec::TakesTheSidecar;
+	EXPECT_TRUE(TakesTheSidecar("mount c \"/games/a.zip\"", "/games/a.zip"));
+	EXPECT_TRUE(TakesTheSidecar("mount \"/games/a.zip\"", "/games/a.zip"));
+	EXPECT_TRUE(TakesTheSidecar("MOUNT C \"/games/a.zip\" -root \"GAME\" >nul",
+	                            "/games/a.zip"));
+	EXPECT_FALSE(TakesTheSidecar("mount c \"/games/a.zip\" -nosidecar",
+	                             "/games/a.zip"));
+	EXPECT_FALSE(TakesTheSidecar("mount c \"/games/a.zip\" -NoSidecar",
+	                             "/games/a.zip"));
+	EXPECT_FALSE(TakesTheSidecar("imgmount d \"/games/a.zip/cd/x.iso\" -t iso",
+	                             "/games/a.zip"));
+	EXPECT_FALSE(TakesTheSidecar("mount d \"/games/a.zip/inner.zip\"",
+	                             "/games/a.zip"));
+	EXPECT_FALSE(TakesTheSidecar("mount c \"/games/a.zipper\"", "/games/a.zip"));
+	EXPECT_FALSE(TakesTheSidecar("mount -u c", "/games/a.zip"));
+	EXPECT_FALSE(TakesTheSidecar("echo mount c \"/games/a.zip\"", "/games/a.zip"));
+	EXPECT_FALSE(TakesTheSidecar("mount c \"/games/a.zip\"", ""));
+}
+
 // The rewrite doubles a '%' for the batch reader.
 TEST(PackageAutoexec, ALetterlessLineOfAPathWithAPercentMountsThePath)
 {

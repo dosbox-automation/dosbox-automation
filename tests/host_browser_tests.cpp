@@ -7,7 +7,10 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +21,9 @@
 #endif
 
 #include "augra/log.h"
+#include "inheritance_probe.h"
+#include "test_home.h"
+#include "test_temp_dir.h"
 
 namespace {
 
@@ -195,6 +201,78 @@ TEST(HostBrowser, XdgDataDirsKeepsOrderOfTheRest)
 	EXPECT_EQ(env.at("XDG_DATA_DIRS"), "/a:/b:/c");
 }
 
+TEST(HostBrowser, AlsaPathsInsideTheAppImageAreRemoved)
+{
+	Environment env = {
+	        {         "APPDIR",            "/mnt/app"},
+	        {"ALSA_CONFIG_DIR", "/mnt/app/share/alsa"},
+	        {"ALSA_PLUGIN_DIR",   "/mnt/app/lib/alsa"},
+	        {           "HOME",             "/home/u"},
+	};
+	HostBrowser::CleanChildEnvironment(env);
+	EXPECT_FALSE(env.contains("ALSA_CONFIG_DIR"));
+	EXPECT_FALSE(env.contains("ALSA_PLUGIN_DIR"));
+	EXPECT_EQ(env.at("HOME"), "/home/u");
+}
+
+TEST(HostBrowser, AlsaPathsOfTheHostAreKept)
+{
+	Environment env = {
+	        {         "APPDIR",	                   "/mnt/app"},
+	        {"ALSA_CONFIG_DIR",                    "/usr/share/alsa"},
+	        {"ALSA_PLUGIN_DIR", "/usr/lib/x86_64-linux-gnu/alsa-lib"},
+	};
+	HostBrowser::CleanChildEnvironment(env);
+	EXPECT_EQ(env.at("ALSA_CONFIG_DIR"), "/usr/share/alsa");
+	EXPECT_EQ(env.at("ALSA_PLUGIN_DIR"), "/usr/lib/x86_64-linux-gnu/alsa-lib");
+}
+
+TEST(HostBrowser, AlsaPathBesideTheAppImageIsKept)
+{
+	Environment env = {
+	        {         "APPDIR",       "/mnt/app"},
+	        {"ALSA_CONFIG_DIR", "/mnt/app2/alsa"},
+	};
+	HostBrowser::CleanChildEnvironment(env);
+	EXPECT_EQ(env.at("ALSA_CONFIG_DIR"), "/mnt/app2/alsa");
+}
+
+TEST(HostBrowser, DecorationPathsInsideTheAppImageAreRemoved)
+{
+	Environment env = {
+	        {             "APPDIR",                        "/mnt/app"},
+	        {"LIBDECOR_PLUGIN_DIR", "/mnt/app/lib/libdecor/plugins-1"},
+	        {  "DOSBOX_DECOR_ICON",  "/mnt/app/dosbox-automation.png"},
+	        {               "HOME",	                 "/home/u"},
+	};
+	HostBrowser::CleanChildEnvironment(env);
+	EXPECT_FALSE(env.contains("LIBDECOR_PLUGIN_DIR"));
+	EXPECT_FALSE(env.contains("DOSBOX_DECOR_ICON"));
+	EXPECT_EQ(env.at("HOME"), "/home/u");
+}
+
+TEST(HostBrowser, DecorationPathsOfTheHostAreKept)
+{
+	Environment env = {
+	        {             "APPDIR",                      "/mnt/app"},
+	        {"LIBDECOR_PLUGIN_DIR", "/usr/lib64/libdecor/plugins-1"},
+	        {  "DOSBOX_DECOR_ICON",        "/home/u/icons/mine.png"},
+	};
+	HostBrowser::CleanChildEnvironment(env);
+	EXPECT_EQ(env.at("LIBDECOR_PLUGIN_DIR"), "/usr/lib64/libdecor/plugins-1");
+	EXPECT_EQ(env.at("DOSBOX_DECOR_ICON"), "/home/u/icons/mine.png");
+}
+
+TEST(HostBrowser, AlsaPathsWithoutAppImageAreKept)
+{
+	const Environment before = {
+	        {"ALSA_CONFIG_DIR", "/opt/da/share/dosbox-automation/alsa"},
+	};
+	Environment env = before;
+	HostBrowser::CleanChildEnvironment(env);
+	EXPECT_EQ(env, before);
+}
+
 TEST(HostBrowser, EnvironmentWithoutAppImageIsUntouched)
 {
 	const Environment before = {
@@ -317,6 +395,77 @@ TEST(HostBrowser, OpenUrlSpawnsTheBrowserNamedInTheEnvironment)
 
 	ASSERT_EQ(opened.size(), 1u);
 	EXPECT_EQ(opened[0], "opened http://127.0.0.1:1/ with " + *true_path);
+}
+#endif
+
+#if defined(WIN32)
+struct ProbeScript {
+	std::filesystem::path script = {};
+	std::filesystem::path marker = {};
+};
+
+// A script that marks when it runs and then lives for three seconds. Its
+// short path has no spaces, and its only colon follows the drive letter.
+std::optional<ProbeScript> WriteProbeScript(const std::filesystem::path& dir)
+{
+	const auto short_dir = InheritanceProbe::ShortPath(dir);
+	if (!short_dir) {
+		return {};
+	}
+	auto probe   = ProbeScript{};
+	probe.script = std::filesystem::path(*short_dir) / "probe.cmd";
+	probe.marker = std::filesystem::path(*short_dir) / "up.txt";
+	auto* f      = std::fopen(probe.script.string().c_str(), "wb");
+	if (!f) {
+		return {};
+	}
+	const auto body = "@echo up>" + probe.marker.string() +
+	                  "\r\n@ping -n 4 127.0.0.1 >nul\r\n";
+	std::fwrite(body.data(), 1, body.size(), f);
+	std::fclose(f);
+	return probe;
+}
+
+// Both ways the engine opens a page: a browser lives long, and one holding an
+// engine handle keeps a capture file or a disk image locked for its lifetime.
+enum class PageRoute { ConfiguredBrowser, DefaultBrowser };
+
+void ExpectNoEngineHandleInThePage(const PageRoute route)
+{
+	using namespace InheritanceProbe;
+	const auto dir = TestTempDir::MakeUnique("browser_inherit_");
+	ASSERT_FALSE(dir.empty());
+	const auto probe = WriteProbeScript(dir);
+	ASSERT_TRUE(probe) << dir.string();
+	const bool configured = route == PageRoute::ConfiguredBrowser;
+	const TestHome::ScopedEnv browser(
+	        "BROWSER",
+	        configured ? std::optional<std::string>(probe->script.string())
+	                   : std::nullopt);
+	const auto file   = dir / "held.bin";
+	const HANDLE ours = OpenInheritable(file);
+	ASSERT_NE(ours, INVALID_HANDLE_VALUE);
+	const bool opened = HostBrowser::OpenUrl(
+	        configured ? "http://127.0.0.1:1/" : probe->script.string());
+	CloseHandle(ours);
+	ASSERT_TRUE(opened);
+	ASSERT_TRUE(WaitForFile(probe->marker, std::chrono::milliseconds(10000)));
+
+	EXPECT_TRUE(OpensExclusively(file));
+	std::error_code ec = {};
+	std::filesystem::remove_all(dir, ec);
+}
+
+TEST(HostBrowser, AConfiguredBrowserGetsNoEngineHandle)
+{
+	ExpectNoEngineHandleInThePage(PageRoute::ConfiguredBrowser);
+}
+
+// Without BROWSER and with browser = auto the shell starts what the URL
+// names; a script here, so the test can see what it holds.
+TEST(HostBrowser, TheDefaultBrowserPathGetsNoEngineHandle)
+{
+	ExpectNoEngineHandleInThePage(PageRoute::DefaultBrowser);
 }
 #endif
 

@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -130,6 +131,28 @@ TEST(ArchiveToml, RefusesOversizedInput)
 	const auto key = "k = \"" + std::string(MaxValueBytes + 1, 'v') + "\"\n";
 	EXPECT_FALSE(Parse(key, &error));
 	EXPECT_FALSE(Parse(std::string(MaxKeyBytes + 1, 'k') + " = 1\n", &error));
+}
+
+// The line and byte caps leave room for about 99,000 keys in one table. A
+// check that compares each new key with every earlier one needs seconds.
+TEST(ArchiveToml, ManyKeysInOneTableParseInLinearTime)
+{
+	constexpr int Keys = 99000;
+	auto text          = std::string();
+	for (int i = 0; i < Keys; ++i) {
+		text += "k" + std::to_string(i) + "=1\n";
+	}
+	ASSERT_LE(text.size(), MaxDocumentBytes);
+	auto error       = std::string();
+	const auto start = std::chrono::steady_clock::now();
+	const auto doc   = Parse(text, &error);
+	const auto took  = std::chrono::steady_clock::now() - start;
+	ASSERT_TRUE(doc) << error;
+	EXPECT_EQ(doc->root.pairs.size(), static_cast<size_t>(Keys));
+	EXPECT_LT(took, std::chrono::seconds(3));
+
+	EXPECT_FALSE(Parse(text + "k0=2\n", &error));
+	EXPECT_NE(error.find("duplicate key"), std::string::npos) << error;
 }
 
 TEST(ArchiveToml, SerializeRoundTripsAndIsDeterministic)

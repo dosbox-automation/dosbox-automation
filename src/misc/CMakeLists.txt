@@ -1,3 +1,8 @@
+# Its own library: the archive reader logs through it and may link nothing
+# of dosboxcommon.
+add_library(exitlog STATIC exit_log.cpp)
+target_link_libraries(exitlog PUBLIC project_headers augra-log)
+
 target_sources(dosboxcommon PRIVATE
   ansi_code_markup.cpp
   child_process.cpp
@@ -24,11 +29,12 @@ target_sources(dosboxcommon PRIVATE
 if (DOSBOX_PLATFORM_WINDOWS)
   # Windows-only filesystem helpers and locale detection
   target_sources(dosboxcommon PRIVATE
+    child_process_win32.cpp
     fs_utils_win32.cpp
     host_locale_win32.cpp
   )
-  # Shlwapi needed for PathFileExistsW
-  target_link_libraries(dosboxcommon PRIVATE Shlwapi)
+  # Shlwapi needed for PathFileExistsW, Ole32 for CoTaskMemFree
+  target_link_libraries(dosboxcommon PRIVATE Shlwapi Ole32)
 
 elseif (DOSBOX_PLATFORM_MACOS)
   # POSIX-compatible filesystem helpers

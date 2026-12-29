@@ -6455,7 +6455,7 @@ msgid ""
 "section).\n"
 msgstr ""
 "  mt32:        Verwendet den eingebauten Roland MT-32 Synthesizer.\n"
-"               Siehe den Abschnitt [mt32] für Konfigurationsdetails."
+"               Siehe den Abschnitt [mt32] für Konfigurationsdetails.\n"
 
 #: src/config/setup.cpp:278
 #, c-format, no-wrap
@@ -8501,7 +8501,7 @@ msgstr "Fehlender Parameter.\n"
 #, c-format, no-wrap
 msgctxt "PROGRAM_PATH_TOO_LONG"
 msgid "The path '%s' exceeds the DOS limit of %d characters.\n"
-msgstr "Der Pfad ist zu lang.\n"
+msgstr "Der Pfad '%s' überschreitet die DOS-Grenze von %d Zeichen.\n"
 
 #: src/dos/programs.cpp:1091
 #, c-format, no-wrap
@@ -8774,7 +8774,7 @@ msgstr ""
 "  [color=light-green]autotype[reset] -list\n"
 "  [color=light-green]autotype[reset] -w [color=white]1[reset] -p [color=white]0.3[reset] [color=light-cyan]up enter , right enter[reset]\n"
 "  [color=light-green]autotype[reset] -p [color=white]0.2[reset] [color=light-cyan]f1 kp_8 , , enter[reset]\n"
-"  [color=light-green]autotype[reset] -w [color=white]1.3[reset] [color=light-cyan]esc enter , p l a y e r enter[reset]"
+"  [color=light-green]autotype[reset] -w [color=white]1.3[reset] [color=light-cyan]esc enter , p l a y e r enter[reset]\n"
 
 #: src/dos/programs/boot.cpp:534
 #, fuzzy, c-format, no-wrap
@@ -11808,13 +11808,13 @@ msgstr "Regel für jede ausführbare Datei"
 #, c-format, no-wrap
 msgctxt "PROGRAM_SETVER_BATCH_BY_FILE_NAME"
 msgid "rules for matching by file name only"
-msgstr "Regeln für den Abgleich nur nach Dateiname."
+msgstr "Regeln für den Abgleich nur nach Dateiname"
 
 #: src/dos/programs/setver.cpp:735
 #, c-format, no-wrap
 msgctxt "PROGRAM_SETVER_BATCH_BY_FILE_PATH"
 msgid "rules for matching by file name with path"
-msgstr "Setze Version %d.%02d für Datei(en) aus der Batchdatei"
+msgstr "Regeln für den Abgleich nach Dateiname mit Pfad"
 
 #: src/dos/programs/showpic.cpp:255
 #, c-format, no-wrap
@@ -14066,7 +14066,7 @@ msgid ""
 msgstr ""
 "Bildschirmanzeigen während der Automatisierung anzeigen\n"
 "(Skript läuft, Aufnahme, Wiedergabe, injizierte Eingabe). Standardmäßig\n"
-"aktiviert, damit immer erkennbar ist, wann die Maschine ferngesteuert wird.\n"
+"aktiviert, damit immer erkennbar ist, wann die Maschine ferngesteuert wird."
 
 #: src/dos/programs/mount.cpp
 #, c-format, no-wrap

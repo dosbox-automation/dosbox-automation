@@ -76,7 +76,7 @@ TEST(LogSignalsDeathTest, AnAbortInsideTheAllocatorEndsTheProcess)
 		        _exit(0);
 	        },
 	        testing::KilledBySignal(SIGABRT),
-	        "");
+	        "Loguru caught a signal: SIGABRT");
 }
 
 #endif // glibc without a sanitizer

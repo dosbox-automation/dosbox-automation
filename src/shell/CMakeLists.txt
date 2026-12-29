@@ -1,6 +1,7 @@
 target_sources(dosboxcommon PRIVATE
   autoexec.cpp
   autoexec_archive.cpp
+  host_path_words.cpp
   command_line.cpp
   file_reader.cpp
   path_command.cpp

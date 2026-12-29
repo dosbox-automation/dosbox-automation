@@ -38,6 +38,7 @@
 #include "gui/mapper.h"
 #include "gui/render/render.h"
 #include "misc/cross.h"
+#include "misc/exit_log.h"
 #include "misc/home_folders.h"
 #include "misc/log_signals.h"
 #include "shell/command_line.h"
@@ -121,11 +122,12 @@ static void register_command_line_help_message()
 	        "                           path is mounted as C: and the executable is run. When\n"
 	        "                           the executable exits, dosbox-automation quits.\n"
 	        "                           If PATH is an archive (ZIP, RAR, 7Z, TAR), it's mounted\n"
-	        "                           as C: and its only program at the root, or the one\n"
-	        "                           named with --run, is run; dosbox-automation quits\n"
-	        "                           when it exits. A compressed disk or CD image (IMZ,\n"
-	        "                           ISZ, IMG.XZ, ISO.GZ...) is booted or mounted as D:\n"
-	        "                           like the plain image.\n"
+	        "                           as C: and its one program at the root, or the one\n"
+	        "                           named with --run, is run; several programs open a\n"
+	        "                           menu. dosbox-automation quits when the program\n"
+	        "                           exits. A compressed disk or CD image (IMZ, ISZ,\n"
+	        "                           IMG.XZ, ISO.GZ...) is booted or mounted as D: like\n"
+	        "                           the plain image.\n"
 	        "\n"
 	        "List of available options:\n"
 	        "\n"
@@ -699,7 +701,7 @@ static void maybe_create_resource_directories()
 
 static void quit_func()
 {
-	UnionDrive::FlushAll();
+	UnionDrive::FlushAtExit();
 	// A helper also exits on EOF once we are gone; this ends it now.
 	ArchiveMount::ArchiveHelperClient::KillAll();
 	GFX_Quit();
@@ -746,6 +748,15 @@ static void wait_for_pid(const int wait_pid)
 
 int main(int argc, char* argv[])
 {
+	// Exit handlers run in reverse: quit_func still has the logger, and the
+	// mark tells what is destroyed after it that the logger is gone.
+	augra::Logger::instance();
+	atexit(ExitLog::MarkLoggerDown);
+#if defined(WIN32)
+	// The working folder leaves the DLL search order (ada-qcmf).
+	SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+	SetDllDirectoryW(L"");
+#endif
 	// Ensure we perform SDL cleanup and restore console settings at exit
 	atexit(quit_func);
 

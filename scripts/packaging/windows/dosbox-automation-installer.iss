@@ -49,7 +49,6 @@ UninstallDisplayIcon={app}\dosbox-automation.exe
 ; Compression
 Compression=lzma2/ultra64
 SolidCompression=yes
-LZMAUseSeparateProcess=yes
 
 ; Windows version requirements
 MinVersion=10.0

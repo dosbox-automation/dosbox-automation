@@ -128,6 +128,9 @@ extern uint8_t dos_copybuf[0x10000];
 
 void DOS_SetError(uint16_t code);
 
+// The INT 21h callback; it reads the caller's flags at SS:SP+4.
+Bitu DOS_21Handler();
+
 // Guest OS booting routines
 
 void DOS_NotifyBooting();

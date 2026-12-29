@@ -16,6 +16,7 @@
 #include "hardware/timer.h"
 #include "config/setup.h"
 #include "utils/string_utils.h"
+#include "misc/support.h"
 
 /**
  * Platform specific libslirp shared library name
@@ -75,7 +76,13 @@ LIBSLIRP_FUNC_LIST(LIBSLIRP_FUNC_DECLARE)
 static DynLibResult load_libslirp_dynlib(std::string& err_str)
 {
 	if (!LibSlirp::libslirp_lib) {
-		LibSlirp::libslirp_lib = dynlib_open(libslirp_dynlib_file);
+#if defined(WIN32)
+		// From the program folder, never through the search order.
+		const auto libslirp_path = get_executable_path() / libslirp_dynlib_file;
+#else
+		const std_fs::path libslirp_path = libslirp_dynlib_file;
+#endif
+		LibSlirp::libslirp_lib = dynlib_open(libslirp_path);
 		if (!LibSlirp::libslirp_lib) {
 			err_str = "SLIRP: Failed to load libslirp library";
 			return DynLibResult::LibOpenErr;

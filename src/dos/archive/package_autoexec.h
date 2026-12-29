@@ -55,6 +55,10 @@ bool MountsADrive(std::string_view line);
 // without), not from an image or archive inside it.
 bool MountsWithoutLetter(std::string_view line, std::string_view path);
 
+// A line that makes a drive of the archive itself, with or without a letter
+// or -root, and no -nosidecar: it takes the archive's one sidecar.
+bool TakesTheSidecar(std::string_view line, std::string_view archive);
+
 // A relative path as the conf's folder sees it ("..", ".\C", "..\GAME.INST",
 // either slash, quotes stripped) as a utf8 path inside the archive; none when
 // it climbs above the root or is not a relative path.

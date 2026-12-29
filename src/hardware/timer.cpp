@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText:  2025-2025 The DOSBox Staging Team
 // SPDX-FileCopyrightText:  2002-2021 The DOSBox Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #include "timer.h"
 
@@ -63,6 +64,9 @@ struct PIT_Block {
 	int count    = 0;
 	double delay = 0.0;
 	double start = 0.0;
+
+	// Mode 0: the time already counted when the gate closed
+	double counted_ms = 0.0;
 
 	uint16_t read_latch  = 0;
 	uint16_t write_latch = 0;
@@ -184,9 +188,20 @@ static void PIT0_Event(uint32_t /*val*/)
 	}
 }
 
+// In mode 0 a closed gate stops the counter and leaves OUT as it is (Intel 8254
+// data sheet, "Mode 0").
+static double get_elapsed_ms(const PIT_Block& channel)
+{
+	if (&channel == &channel_2 && !gate2 &&
+	    channel.mode == PitMode::InterruptOnTerminalCount) {
+		return channel.counted_ms;
+	}
+	return PIC_FullIndex() - channel.start;
+}
+
 static bool counter_output(const PIT_Block& channel)
 {
-	auto index = PIC_FullIndex() - channel.start;
+	auto index = get_elapsed_ms(channel);
 	switch (channel.mode) {
 	case PitMode::InterruptOnTerminalCount:
 		if (channel.mode_changed) {
@@ -275,11 +290,12 @@ static void counter_latch(PIT_Block& channel)
 		return;
 	}
 
-	auto elapsed_ms = PIC_FullIndex() - channel.start;
+	auto elapsed_ms = get_elapsed_ms(channel);
 
 	auto save_read_latch = [&](double latch_time) {
-		// Latch is a 16-bit counter, wrap it to ensure it doesn't overflow
-		const auto wrapped = iround(latch_time) % UINT16_MAX;
+		// Rounding can reach one step past either end of the counter
+		const auto modulus = channel.bcd ? max_bcd_count + 1 : max_dec_count;
+		const auto wrapped = (iround(latch_time) % modulus + modulus) % modulus;
 		channel.read_latch = check_cast<uint16_t>(wrapped);
 	};
 
@@ -411,7 +427,8 @@ static void write_latch(io_port_t port, io_val_t value, io_width_t)
 			channel.update_count = true;
 			return;
 		}
-		channel.start = PIC_FullIndex();
+		channel.start      = PIC_FullIndex();
+		channel.counted_ms = 0.0;
 		update_channel_delay(channel);
 
 		switch (channel_num) {
@@ -562,6 +579,7 @@ static void latch_single_channel(const uint8_t channel_num, const uint8_t val)
 		latched_timerstatus_locked = false;
 	}
 	channel.start         = PIC_FullIndex(); // for undocumented newmode
+	channel.counted_ms    = 0.0;
 	channel.go_read_latch = true;
 	channel.update_count  = false;
 	channel.counting      = false;
@@ -651,11 +669,13 @@ void TIMER_SetGate2(bool in)
 	switch (mode) {
 	case PitMode::InterruptOnTerminalCount:
 		if (in) {
-			channel_2.start = PIC_FullIndex();
+			channel_2.start = PIC_FullIndex() - channel_2.counted_ms;
 		} else {
-			// Fill readlatch and store it.
 			counter_latch(channel_2);
-			channel_2.count = channel_2.read_latch;
+			// Nothing counts between a control word and its count
+			channel_2.counted_ms = channel_2.mode_changed
+			                             ? 0.0
+			                             : get_elapsed_ms(channel_2);
 		}
 		break;
 
@@ -742,6 +762,7 @@ public:
 		channel_2.go_read_latch     = true;
 		channel_2.counterstatus_set = false;
 		channel_2.counting          = false;
+		channel_2.counted_ms        = 0.0;
 
 		update_channel_delay(channel_0);
 		update_channel_delay(channel_1);

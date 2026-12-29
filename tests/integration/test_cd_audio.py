@@ -15,7 +15,6 @@ import time
 from pathlib import Path
 
 import pytest
-
 from cd_audio_helpers import prepare_test_disc, validate_audio
 from conftest import WORKSPACE, start_dosbox_instance
 

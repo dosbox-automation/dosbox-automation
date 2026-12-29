@@ -8,6 +8,7 @@
 
 #include "dosbox.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -184,6 +185,8 @@ public:
 
 	void SetBaseDir(const char *path);
 	void SetDirSort(TDirSort sort) { sortDirType = sort; }
+	// Host entries it leaves out of every directory it reads.
+	void SetEntryFilter(std::function<bool(const std::string& host_path)> hides);
 
 	bool  OpenDir              (const char* path, uint16_t& id);
 	bool  ReadDir              (uint16_t id, char* &result);
@@ -263,6 +266,7 @@ private:
 	void		Clear			(void);
 
 	CFileInfo*	dirBase;
+	std::function<bool(const std::string&)> entry_filter = {};
 	char		dirPath				[CROSS_LEN];
 	char		basePath			[CROSS_LEN];
 	TDirSort	sortDirType;

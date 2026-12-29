@@ -18,6 +18,7 @@
 #include "archive_fixtures.h"
 #include "cd_image_fixtures.h"
 #include "misc/cross.h"
+#include "misc/support.h"
 #include "test_home.h"
 #include "test_temp_dir.h"
 
@@ -1806,6 +1807,41 @@ TEST_F(MountPolicyTest, AnAnchorAtInOrAboveAnEngineFolderOpensNothing)
 	EXPECT_EQ(MountPolicy::AnchorFor(games, engine_folders), games);
 }
 
+// A game folder may hold its own saves or cache folder; the drive hides it.
+TEST_F(MountPolicyTest, AnArchiveFolderBelowTheConfFolderLeavesItsAnchor)
+{
+	const auto game  = fs::canonical(CreateDir("game"));
+	const auto saves = fs::canonical(CreateDir("game/saves"));
+	const auto sub   = fs::canonical(CreateDir("game/saves/sub"));
+	const std::vector<fs::path> engine_folders = {saves};
+	const std::vector<fs::path> archive        = {saves};
+
+	EXPECT_EQ(MountPolicy::AnchorFor(game, engine_folders, {}, archive), game);
+	EXPECT_TRUE(MountPolicy::AnchorFor(saves, engine_folders, {}, archive).empty());
+	EXPECT_TRUE(MountPolicy::AnchorFor(sub, engine_folders, {}, archive).empty());
+}
+
+TEST_F(MountPolicyTest, OnlyArchiveFoldersBelowTheConfFolderAreLeftOut)
+{
+	const auto home = fs::canonical(CreateDir("home"));
+	const auto config = fs::canonical(CreateDir("home/.config/dosbox-automation"));
+	const auto data = fs::canonical(
+	        CreateDir("home/.local/share/dosbox-automation"));
+	const auto saves  = fs::canonical(CreateDir("home/saves"));
+	const auto inside = fs::canonical(
+	        CreateDir("home/.local/share/dosbox-automation/x"));
+	const std::vector<fs::path> engine_folders = {config, data, saves};
+	const std::vector<fs::path> archive        = {saves};
+
+	EXPECT_TRUE(MountPolicy::AnchorFor(home, engine_folders, {}, archive).empty());
+	EXPECT_TRUE(MountPolicy::AnchorFor(fs::canonical(tmp_dir / "home/.config"),
+	                                   engine_folders,
+	                                   {},
+	                                   archive)
+	                    .empty());
+	EXPECT_TRUE(MountPolicy::AnchorFor(inside, engine_folders, {}, archive).empty());
+}
+
 TEST_F(MountPolicyTest, APortableProgramFolderAnchorsOnlyBelowItself)
 {
 	const auto program = fs::canonical(CreateDir("portable"));
@@ -1873,6 +1909,45 @@ TEST_F(MountPolicyTest, TheWhitelistNeverOpensAnEngineFolder)
 	}
 }
 
+// archive_cache_path and archive_sidecar_path can move the cache and the saves
+// out of the engine folders; MOUNT hands the effective ones over at start.
+TEST_F(MountPolicyTest, ArchiveFoldersHandedOverAreEngineFolders)
+{
+	const auto base  = fs::canonical(TestHome::Root());
+	const auto games = base / "games";
+	const auto cache = games / "cache";
+	const auto saves = games / "saves";
+	for (const auto& folder : {cache / "below", saves / "below"}) {
+		fs::create_directories(folder);
+	}
+	MountPolicy::SetArchiveFolders({cache, saves});
+	for (const auto& target : {cache, cache / "below", saves, saves / "below"}) {
+		const auto verdict = MountPolicy::ValidateDirectoryMount(
+		        target, {}, {base}, DirMountPolicy::WhitelistEnforced);
+		EXPECT_FALSE(verdict.allowed) << target;
+		EXPECT_EQ(verdict.reason, DenyReason::EngineFolder) << target;
+	}
+	const auto above = MountPolicy::ValidateDirectoryMount(
+	        games, {}, {base}, DirMountPolicy::WhitelistEnforced);
+	EXPECT_TRUE(above.allowed);
+
+	const auto copy = cache / "probe.img";
+	fs::copy_file(CreateFatImage("probe.img"),
+	              copy,
+	              fs::copy_options::overwrite_existing);
+	const auto image = MountPolicy::ValidateImagePath(copy,
+	                                                  MountOrigin::Api,
+	                                                  {base},
+	                                                  {});
+	EXPECT_FALSE(image.allowed);
+	EXPECT_EQ(image.reason, DenyReason::EngineFolder);
+
+	MountPolicy::SetArchiveFolders({});
+	const auto folders = MountPolicy::EngineFolders();
+	EXPECT_EQ(std::find(folders.begin(), folders.end(), cache), folders.end());
+	fs::remove_all(games);
+}
+
 TEST_F(MountPolicyTest, TheOwnerAtTheKeyboardStillReachesTheConfigFolder)
 {
 	const auto verdict = MountPolicy::ValidateDirectoryMount(
@@ -1900,4 +1975,177 @@ TEST(MountPolicyMessages, AnEngineFolderGetsTheSystemFolderMessage)
 	EXPECT_STREQ(MountPolicy::DenyMessageId(DenyReason::EngineFolder),
 	             "PROGRAM_MOUNT_POLICY_SYSTEM");
 	EXPECT_STRNE(MountPolicy::DenyReasonText(DenyReason::EngineFolder), "");
+}
+
+// MAKEIMG's target: a file that may not exist yet.
+
+TEST_F(MountPolicyTest, ANewFileIsJudgedByItsFolder)
+{
+	const auto folder  = fs::canonical(CreateDir("images"));
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        folder / "new.img", MountOrigin::GuestCommand, {}, {});
+	EXPECT_TRUE(verdict.allowed);
+	EXPECT_EQ(verdict.resolved, folder / "new.img");
+	EXPECT_FALSE(fs::exists(folder / "new.img"));
+}
+
+TEST_F(MountPolicyTest, ANewFileReplacesADiskImage)
+{
+	const auto file    = fs::canonical(CreateFatImage("images/old.img"));
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        file, MountOrigin::GuestCommand, {}, {});
+	EXPECT_TRUE(verdict.allowed);
+	EXPECT_EQ(verdict.resolved, file);
+}
+
+TEST_F(MountPolicyTest, ANewFileReplacesNoFileThatIsNoDiskImage)
+{
+	const auto file    = fs::canonical(CreateFile("images/game.zip", "PK"));
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        file, MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::NotADiskImage);
+}
+
+// The package is a root of its own file, and an ISO passes as a disk image.
+TEST_F(MountPolicyTest, TheStartPackageIsNoNewFile)
+{
+	const auto iso = fs::canonical(CreateIsoImage("game/game.iso"));
+	MountPolicy::InitPolicyConfig({}, iso);
+	MountPolicy::SetInjectionPossible(true);
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        iso, MountOrigin::GuestCommand, MountPolicy::AllowedImageRoots(), {});
+	MountPolicy::InitPolicyConfig({});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::StartPackage);
+}
+
+TEST_F(MountPolicyTest, ANewFileInAMissingFolderDoesNotResolve)
+{
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        tmp_dir / "nosuch" / "new.img", MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::DoesNotResolve);
+}
+
+TEST_F(MountPolicyTest, ANewFileOverAFolderIsRefused)
+{
+	const auto folder  = CreateDir("images/sub.img");
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        folder, MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::NotRegularFile);
+}
+
+TEST_F(MountPolicyTest, ANewFileInAnEngineFolderIsRefusedToTheOwnerToo)
+{
+	for (const auto& folder : MountPolicy::EngineClosedFolders()) {
+		if (!TestHome::Contains(folder)) {
+			continue;
+		}
+		fs::create_directories(folder);
+		const auto verdict = MountPolicy::ValidateNewFilePath(
+		        folder / "new.img", MountOrigin::GuestCommand, {}, {});
+		EXPECT_FALSE(verdict.allowed) << folder;
+		EXPECT_EQ(verdict.reason, DenyReason::EngineFolder) << folder;
+	}
+}
+
+TEST_F(MountPolicyTest, ThePrimaryConfigIsNoNewFile)
+{
+	init_config_dir();
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        get_primary_config_path(), MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::EngineFolder);
+}
+
+TEST_F(MountPolicyTest, TheEngineExecutableIsNoNewFile)
+{
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        get_executable_file(), MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::EngineFolder);
+}
+
+TEST_F(MountPolicyTest, ANewFileOutsideTheImageRootsIsRefusedWhileInjectionIsPossible)
+{
+	const auto folder = fs::canonical(CreateDir("images"));
+	MountPolicy::SetInjectionPossible(true);
+	const auto outside = MountPolicy::ValidateNewFilePath(
+	        folder / "new.img", MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(outside.allowed);
+	EXPECT_EQ(outside.reason, DenyReason::OutsideImageRoots);
+	const auto root = MountPolicy::ValidateNewFilePath(
+	        folder / "new.img", MountOrigin::GuestCommand, {folder}, {});
+	EXPECT_TRUE(root.allowed);
+	const auto anchor = MountPolicy::ValidateNewFilePath(
+	        folder / "new.img", MountOrigin::GuestCommand, {}, folder);
+	EXPECT_TRUE(anchor.allowed);
+}
+
+TEST_F(MountPolicyTest, ANewFileOutsideTheImageRootsIsRefusedOverTheApi)
+{
+	const auto folder = fs::canonical(CreateDir("images"));
+	const auto verdict = MountPolicy::ValidateNewFilePath(folder / "new.img",
+	                                                      MountOrigin::Api,
+	                                                      {},
+	                                                      {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::OutsideImageRoots);
+}
+
+#if !defined(WIN32)
+TEST_F(MountPolicyTest, ANewFileBelowASystemPathIsRefused)
+{
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        "/etc/new.img", MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::SystemPath);
+}
+
+TEST_F(MountPolicyTest, ANewFileOverAFifoIsRefused)
+{
+	const auto fifo = fs::canonical(CreateDir("images")) / "pipe.img";
+	ASSERT_EQ(mkfifo(fifo.c_str(), 0600), 0);
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        fifo, MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::NotRegularFile);
+}
+#endif
+
+TEST_F(MountPolicyTest, ANewFileThroughALinkedFolderIsRefused)
+{
+	if (!SymlinksAvailable()) {
+		GTEST_SKIP() << "no symlink privilege";
+	}
+	const auto real    = CreateDir("real");
+	const auto link    = CreateSymlink(real, "link");
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        link / "new.img", MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::SymlinkComponent);
+}
+
+// fopen "wb+" writes through a link to wherever it points.
+TEST_F(MountPolicyTest, ANewFileThatIsALinkIsRefused)
+{
+	if (!SymlinksAvailable()) {
+		GTEST_SKIP() << "no symlink privilege";
+	}
+	const auto target = CreateFile("elsewhere/keep.txt", "keep");
+	CreateDir("images");
+	const auto link    = CreateSymlink(target, "images/new.img");
+	const auto verdict = MountPolicy::ValidateNewFilePath(
+	        link, MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(verdict.allowed);
+	EXPECT_EQ(verdict.reason, DenyReason::SymlinkComponent);
+
+	const auto dangling         = CreateSymlink(tmp_dir / "nowhere.txt",
+                                            "images/gone.img");
+	const auto dangling_verdict = MountPolicy::ValidateNewFilePath(
+	        dangling, MountOrigin::GuestCommand, {}, {});
+	EXPECT_FALSE(dangling_verdict.allowed);
+	EXPECT_EQ(dangling_verdict.reason, DenyReason::SymlinkComponent);
 }

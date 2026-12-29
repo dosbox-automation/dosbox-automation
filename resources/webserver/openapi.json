@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "dosbox-automation control API",
-    "version": "0.86.0-pre2",
+    "version": "0.86.0",
     "description": "REST API for programmatic control of dosbox-automation. Automate installations, drive games, capture frames, and record or replay input.\n\nThe API is intended for local automation. By default the server binds to 127.0.0.1 and is not designed to be exposed to untrusted networks. Every endpoint under /api/v1 requires a bearer token; the documentation assets (this page, the landing page, openapi.json) are served without a token so the docs are browsable. Use the Authorize button to paste your token before running a request.\n\nAll endpoints read or write internal state atomically between emulated CPU steps. They never run during native DOS functions or interrupts, so the internal data structures are always consistent.",
     "license": {
       "name": "GPL-2.0-or-later"
@@ -193,7 +193,7 @@
                   }
                 },
                 "example": {
-                  "version": "0.86.0-pre2 (904885)",
+                  "version": "0.86.0 (904885)",
                   "features": {
                     "memory": true,
                     "input": true,
@@ -2129,17 +2129,34 @@
         ],
         "summary": "Remove freezes",
         "operationId": "deleteFreezes",
-        "description": "With no body or without an address field, clears all freezes. With an address field, removes only that one.",
+        "description": "Removes the freeze named by the 'address' query parameter or by a body of exactly {\"address\": N}, N an unsigned 32-bit integer. Only a request without query and body clears all freezes. Any other query parameter or body, or a query together with a body, is a 400 and removes nothing.",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Remove only this freeze. Decimal or hex with 0x."
+          }
+        ],
         "requestBody": {
           "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
+                "required": [
+                  "address"
+                ],
+                "additionalProperties": false,
                 "properties": {
                   "address": {
                     "type": "integer",
-                    "description": "Remove only this freeze. Omit to clear all."
+                    "minimum": 0,
+                    "maximum": 4294967295,
+                    "description": "Remove only this freeze. To clear all, send no body."
                   }
                 }
               }
@@ -3199,12 +3216,15 @@
               "key",
               "mouse_move",
               "mouse_button",
-              "mouse_wheel"
-            ]
+              "mouse_wheel",
+              "delay"
+            ],
+            "default": "key",
+            "description": "An event with only 'delay_ms' or 't' is a delay: a pause that presses nothing."
           },
           "key": {
             "type": "string",
-            "description": "Key name, e.g. KBD_enter. Used by key events."
+            "description": "Key name, e.g. KBD_enter. Required for key events."
           },
           "pressed": {
             "type": "boolean",
@@ -3435,10 +3455,14 @@
         "properties": {
           "address": {
             "type": "integer",
-            "description": "Physical address to freeze."
+            "minimum": 0,
+            "maximum": 4294967295,
+            "description": "Physical address to freeze. A fraction, a negative or a larger number is a 400."
           },
           "value": {
             "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295,
             "description": "Value to pin."
           },
           "width": {

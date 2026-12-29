@@ -36,7 +36,7 @@ add_library(archivereader STATIC
 )
 target_link_libraries(archivereader
   PUBLIC project_headers augra-log LibArchive::LibArchive ZLIB::ZLIB BZip2::BZip2
-  PRIVATE sha256 augra-disk-optical
+  PRIVATE sha256 augra-disk-optical exitlog
 )
 # The engine gets NOMINMAX from dosbox_config.h, which this library does not
 # include; libarchive's headers pull in <windows.h> and its min/max macros.

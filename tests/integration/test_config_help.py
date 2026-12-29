@@ -68,3 +68,17 @@ def test_config_write_renders_every_setting(tmp_path):
     # A '%%' literal elsewhere must de-escape to a single percent.
     assert "%PATH%" in text
     assert "%%PATH%%" not in text
+
+
+def test_no_setting_help_is_rejected_by_the_message_store(tmp_path):
+    # A help text with a bare '%' fails the format check and is replaced
+    # whole, so the setting is written without its description.
+    conf = tmp_path / "out.conf"
+    result = run_dosbox([f"config -wc {conf}"])
+    assert result.returncode == 0, result.stderr
+    text = conf.read_text(encoding="utf-8")
+
+    assert "MESSAGE NOT VALID" not in text, [
+        line for line in text.splitlines() if "NOT VALID" in line]
+    assert "incorrect format specifier" not in result.stdout + result.stderr
+    assert "$HOME, %USERPROFILE% and $XDG_DATA_HOME are" in text

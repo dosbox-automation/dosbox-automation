@@ -128,6 +128,8 @@ A="Authorization: Bearer $(cat token)"; U=http://127.0.0.1:8386/api/v1
 - Written back once per frame: between two frames the program can see its own
   value. Freeze the variable, not a copy (a frozen copy hides the mistake).
 - Freezes stay until cleared or the engine restarts.
+- Release one by the body. `?address=0x12340` works from 0.86.0; 0.85.1 ignores
+  it and clears all.
 
 ## Ports, cycles, DOS
 
@@ -141,6 +143,10 @@ A="Authorization: Bearer $(cat token)"; U=http://127.0.0.1:8386/api/v1
 
 - Ports: 0x0000..0xFFFF, width 1 or 2. A port read can change hardware state
   (reading a status port clears it): read what you understand.
+- VGA palette: write the colour number to 0x3C7, then read 0x3C9 three times:
+  red, green, blue, 0 to 63 each. The number moves on by itself after blue.
+  0x3C7 and 0x3C8 never return colours. A game that sets its palette in
+  between spoils the read: read twice and compare.
 - `dos/internals`: `listOfLists`, `dosSwappableArea`, `firstShell`, and
   `memoryMap`, every DOS memory block (`segment`, `pspSegment`, `sizeParas`,
   `sizeBytes`, `filename`, `isLast`); `filename` is often empty.

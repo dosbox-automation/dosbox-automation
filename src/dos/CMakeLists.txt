@@ -19,6 +19,7 @@ target_sources(dosboxcommon PRIVATE
   dos_classes.cpp
   dos_code_page.cpp
   dos_devices.cpp
+  dos_dpb.cpp
   dos_execute.cpp
   dos_ioctl.cpp
   dos_keyboard_layout.cpp

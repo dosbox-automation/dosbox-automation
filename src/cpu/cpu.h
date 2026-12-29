@@ -115,9 +115,6 @@ typedef Bits(CPU_Decoder)();
 extern CPU_Decoder* cpudecoder;
 
 constexpr bool CPU_ReuseCodepages = true;
-#if defined(WIN32)
-constexpr bool CPU_UseRwxMemProtect = true;
-#endif
 
 Bits CPU_Core_Normal_Run() noexcept;
 Bits CPU_Core_Normal_Trap_Run() noexcept;

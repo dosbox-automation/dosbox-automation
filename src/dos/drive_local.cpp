@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText:  2020-2026 The DOSBox Staging Team
 // SPDX-FileCopyrightText:  2002-2021 The DOSBox Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 // Uncomment to enable file-open diagnostic messages
 // #define DEBUG 1
@@ -61,6 +62,10 @@ std::unique_ptr<DOS_File> localDrive::FileCreate(const char* name,
 	// calls.
 	char expanded_name[CROSS_LEN];
 	safe_strcpy(expanded_name, dirCache.GetExpandNameAndNormaliseCase(newname));
+	if (IsHidden(expanded_name)) {
+		DOS_SetError(DOSERR_ACCESS_DENIED);
+		return nullptr;
+	}
 
 	const bool file_exists = FileExists(expanded_name);
 
@@ -139,6 +144,10 @@ std::unique_ptr<DOS_File> localDrive::FileOpen(const char* name, uint8_t flags)
 	}
 
 	const std::string host_filename = MapDosToHostFilename(name);
+	if (IsHidden(host_filename)) {
+		DOS_SetError(DOSERR_FILE_NOT_FOUND);
+		return nullptr;
+	}
 	bool fallback_to_readonly = false;
 
 	// Unless blocked, always try to open files in r/w mode on the host end
@@ -228,7 +237,20 @@ std::unique_ptr<DOS_File> localDrive::FileOpen(const char* name, uint8_t flags)
 
 FILE* localDrive::GetHostFilePtr(const char* const name, const char* const type)
 {
-	return fopen(MapDosToHostFilename(name).c_str(), type);
+	const auto host_filename = MapDosToHostFilename(name);
+	if (IsHidden(host_filename)) {
+		return nullptr;
+	}
+	return local_drive_fopen(host_filename, type);
+}
+
+bool localDrive::IsHidden(const std::string& host_path) const
+{
+	if (hidden_paths.IsEmpty()) {
+		return false;
+	}
+	const auto path = local_drive_fs_path(host_path);
+	return !path || hidden_paths.Hides(*path);
 }
 
 std::string localDrive::MapDosToHostFilename(const char* const dos_name)
@@ -263,6 +285,10 @@ bool localDrive::FileUnlink(const char* name)
 	safe_strcat(newname, name);
 	CROSS_FILENAME(newname);
 	const char* fullname = dirCache.GetExpandNameAndNormaliseCase(newname);
+	if (IsHidden(fullname)) {
+		DOS_SetError(DOSERR_FILE_NOT_FOUND);
+		return false;
+	}
 
 	// Can we remove the file without issue?
 	if (delete_native_file(fullname)) {
@@ -295,7 +321,7 @@ bool localDrive::FindFirst(const char* _dir, DOS_DTA& dta, bool fcb_findfirst)
 	}
 
 	uint16_t id;
-	if (!dirCache.FindFirst(tempDir,id)) {
+	if (IsHidden(tempDir) || !dirCache.FindFirst(tempDir, id)) {
 		DOS_SetError(DOSERR_PATH_NOT_FOUND);
 		return false;
 	}
@@ -342,7 +368,6 @@ bool localDrive::FindFirst(const char* _dir, DOS_DTA& dta, bool fcb_findfirst)
 bool localDrive::FindNext(DOS_DTA& dta)
 {
 	char* dir_ent;
-	struct stat stat_block;
 	char full_name[CROSS_LEN];
 	char dir_entcopy[CROSS_LEN];
 
@@ -370,12 +395,19 @@ bool localDrive::FindNext(DOS_DTA& dta)
 		safe_strcpy(dir_entcopy, dir_ent);
 		const char* temp_name = dirCache.GetExpandNameAndNormaliseCase(
 		        full_name);
-		if (stat(temp_name, &stat_block) != 0) {
+		const auto stat_block = local_drive_stat(temp_name);
+		if (!stat_block) {
 			continue; // No symlinks and such
 		}
 
-		if (is_hidden_by_host(temp_name)) {
+		// Never the narrow path constructor: it throws on bytes the
+		// process code page does not map (ada-f4ta).
+		const auto host_path = local_drive_fs_path(temp_name);
+		if (!host_path || is_hidden_by_host(*host_path)) {
 			continue; // No host-only hidden files
+		}
+		if (IsHidden(temp_name)) {
+			continue;
 		}
 
 		FatAttributeFlags find_attr = {};
@@ -400,9 +432,9 @@ bool localDrive::FindNext(DOS_DTA& dta)
 			upcase(find_name);
 		}
 
-		find_size = (uint32_t)stat_block.st_size;
+		find_size = (uint32_t)stat_block->size_bytes;
 		struct tm datetime;
-		if (cross::localtime_r(&stat_block.st_mtime, &datetime)) {
+		if (cross::localtime_r(&stat_block->mtime, &datetime)) {
 			find_date = DOS_PackDate(datetime);
 			find_time = DOS_PackTime(datetime);
 		} else {
@@ -421,7 +453,9 @@ bool localDrive::FindNext(DOS_DTA& dta)
 
 bool localDrive::GetFileAttr(const char* name, FatAttributeFlags* attr)
 {
-	if (local_drive_get_attributes(MapDosToHostFilename(name).c_str(), *attr) != DOSERR_NONE) {
+	const auto host_filename = MapDosToHostFilename(name);
+	if (IsHidden(host_filename) ||
+	    local_drive_get_attributes(host_filename.c_str(), *attr) != DOSERR_NONE) {
 		// The caller is responsible to act accordingly, possibly
 		// it should set DOS error code (setting it here is not allowed)
 		*attr = 0;
@@ -435,6 +469,10 @@ bool localDrive::SetFileAttr(const char* name, const FatAttributeFlags attr)
 {
 	assert(!IsReadOnly());
 	const std::string host_filename = MapDosToHostFilename(name);
+	if (IsHidden(host_filename)) {
+		DOS_SetError(DOSERR_FILE_NOT_FOUND);
+		return false;
+	}
 
 	const auto result = local_drive_set_attributes(host_filename.c_str(), attr);
 	dirCache.CacheOut(host_filename.c_str());
@@ -456,8 +494,11 @@ bool localDrive::MakeDir(const char* dir)
 	safe_strcat(newdir, dir);
 	CROSS_FILENAME(newdir);
 
-	const auto result = local_drive_create_dir(
-	        dirCache.GetExpandNameAndNormaliseCase(newdir));
+	const std::string host_dir = dirCache.GetExpandNameAndNormaliseCase(newdir);
+	if (IsHidden(host_dir)) {
+		return false;
+	}
+	const auto result = local_drive_create_dir(host_dir.c_str());
 	if (result == DOSERR_NONE) {
 		dirCache.CacheOut(newdir, true);
 	}
@@ -473,7 +514,11 @@ bool localDrive::RemoveDir(const char* dir)
 	safe_strcat(newdir, dir);
 	CROSS_FILENAME(newdir);
 
-	const auto success = local_drive_remove_dir(dirCache.GetExpandNameAndNormaliseCase(newdir));
+	const std::string host_dir = dirCache.GetExpandNameAndNormaliseCase(newdir);
+	if (IsHidden(host_dir)) {
+		return false;
+	}
+	const auto success = local_drive_remove_dir(host_dir.c_str());
 	if (success) {
 		dirCache.DeleteEntry(newdir, true);
 	}
@@ -483,14 +528,14 @@ bool localDrive::RemoveDir(const char* dir)
 bool localDrive::TestDir(const char* dir)
 {
 	const std::string host_dir = MapDosToHostFilename(dir);
+	if (IsHidden(host_dir)) {
+		return false;
+	}
 	// Skip directory test, if "\"
 	if (!host_dir.empty() && host_dir.back() != '\\') {
 		// It has to be a directory !
-		struct stat test;
-		if (stat(host_dir.c_str(), &test)) {
-			return false;
-		}
-		if ((test.st_mode & S_IFDIR) == 0) {
+		const auto test = local_drive_stat(host_dir);
+		if (!test || (test->mode & S_IFDIR) == 0) {
 			return false;
 		}
 	}
@@ -501,12 +546,30 @@ bool localDrive::Rename(const char* oldname, const char* newname)
 {
 	assert(!IsReadOnly());
 	const std::string old_host_filename = MapDosToHostFilename(oldname);
+	if (IsHidden(old_host_filename)) {
+		DOS_SetError(DOSERR_FILE_NOT_FOUND);
+		return false;
+	}
 
 	char newnew[CROSS_LEN];
 	safe_strcpy(newnew, basedir);
 	safe_strcat(newnew, newname);
 	CROSS_FILENAME(newnew);
-	const bool success = local_drive_rename_file_or_directory(old_host_filename.c_str(), dirCache.GetExpandNameAndNormaliseCase(newnew));
+	const std::string new_host_filename = dirCache.GetExpandNameAndNormaliseCase(newnew);
+	if (IsHidden(new_host_filename)) {
+		DOS_SetError(DOSERR_ACCESS_DENIED);
+		return false;
+	}
+	// The hidden paths are fixed host paths: a folder above one must stay.
+	const auto old_path = local_drive_fs_path(old_host_filename);
+	const auto new_path = local_drive_fs_path(new_host_filename);
+	if (!old_path || !new_path || hidden_paths.HoldsAny(*old_path) ||
+	    hidden_paths.HoldsAny(*new_path)) {
+		DOS_SetError(DOSERR_ACCESS_DENIED);
+		return false;
+	}
+	const bool success = local_drive_rename_file_or_directory(old_host_filename.c_str(),
+	                                                          new_host_filename.c_str());
 	if (success) {
 		timestamp_cache.erase(old_host_filename);
 		dirCache.CacheOut(newnew);
@@ -527,14 +590,11 @@ bool localDrive::AllocationInfo(uint16_t* _bytes_sector, uint8_t* _sectors_clust
 bool localDrive::FileExists(const char* name)
 {
 	const std::string host_filename = MapDosToHostFilename(name);
-	struct stat temp_stat;
-	if (stat(host_filename.c_str(), &temp_stat) != 0) {
+	if (IsHidden(host_filename)) {
 		return false;
 	}
-	if (temp_stat.st_mode & S_IFDIR) {
-		return false;
-	}
-	return true;
+	const auto temp_stat = local_drive_stat(host_filename);
+	return temp_stat && (temp_stat->mode & S_IFDIR) == 0;
 }
 
 uint8_t localDrive::GetMediaByte(void)
@@ -572,6 +632,15 @@ localDrive::localDrive(const char* startdir, uint16_t _bytes_sector,
 	type = DosDriveType::Local;
 	safe_strcpy(basedir, startdir);
 	safe_strcpy(info, startdir);
+	// Before the cache reads the root.
+	if (const auto root = local_drive_fs_path(startdir)) {
+		hidden_paths = MountPolicy::DriveHiddenPaths(*root);
+	}
+	if (!hidden_paths.IsEmpty()) {
+		dirCache.SetEntryFilter([this](const std::string& host_path) {
+			return IsHidden(host_path);
+		});
+	}
 	dirCache.SetBaseDir(basedir);
 }
 
