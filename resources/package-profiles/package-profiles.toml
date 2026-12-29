@@ -3,7 +3,7 @@
 #
 # Where the stores keep a game package's DOSBox conf. A profile of the same name
 # in your own package-profiles.toml replaces one here; enabled = false drops it.
-# dosconfig_working_dir: the folder the conf's relative MOUNT paths count from.
+# dosconfig_working_dir: the folder the conf's relative MOUNT paths count from; "/" is the root.
 
 [[dosbox-gog-pair]]
 # GOG's DOSBox releases: dosbox<Name>.conf and <stem>_single.conf at the root;
@@ -68,3 +68,12 @@ dosconfig_file = ["calgames.conf", "cgii.conf", "trilogy.conf"]
 enabled = true
 dosconfig_paths = [".", "*"]
 dosconfig_file = ["zoom_*.conf", "z_*.conf"]
+
+[[jsdos-bundle]]
+# js-dos bundles (js-dos 7 and later): DOSBox runs in the bundle's root,
+# its conf lies in .jsdos/. A bundle that also has a conf the default profile
+# finds starts with that one; default_profile = "jsdos-bundle" turns it round.
+enabled = true
+dosconfig_paths = [".jsdos"]
+dosconfig_file = ["dosbox.conf"]
+dosconfig_working_dir = "/"

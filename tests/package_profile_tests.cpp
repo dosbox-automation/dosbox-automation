@@ -316,6 +316,27 @@ TEST(PackageProfile, AWorkingFolderIsOneFolderName)
 	}
 }
 
+// js-dos runs DOSBox in the bundle's root with its conf in .jsdos/.
+TEST(PackageProfile, TheArchiveRootIsAWorkingFolder)
+{
+	const auto file = ParseProfileFile(
+	        "[[root]]\n"
+	        "dosconfig_file = ['dosbox.conf']\n"
+	        "dosconfig_working_dir = '/'\n"
+	        "[[below]]\n"
+	        "dosconfig_file = ['x.conf']\n"
+	        "dosconfig_working_dir = '/x'\n"
+	        "[[twice]]\n"
+	        "dosconfig_file = ['x.conf']\n"
+	        "dosconfig_working_dir = '//'\n",
+	        "user");
+	ASSERT_EQ(file.profiles.size(), 1u);
+	EXPECT_EQ(file.profiles[0].working_dir, "/");
+	for (const auto* name : {"below", "twice"}) {
+		EXPECT_TRUE(AnyNoteHas(file.notes, name)) << name;
+	}
+}
+
 TEST(PackageProfile, TheMatchCarriesTheWorkingFolder)
 {
 	const auto entries = Entries(
@@ -619,7 +640,42 @@ TEST(PackageProfileShipped, TheFileIsValidAndEveryProfileEnabled)
 	                                    "steam-sneg-forgotten-realms",
 	                                    "steam-apogee-daum",
 	                                    "steam-pixelgames-uk",
-	                                    "zoom-platform"}));
+	                                    "zoom-platform",
+	                                    "jsdos-bundle"}));
+}
+
+// The built-in default comes first: a bundle with a root conf starts with
+// that one unless the user names jsdos-bundle as the default.
+TEST(PackageProfileShipped, AJsdosBundleWithARootConfTakesTheDefault)
+{
+	const std::vector<std::string> paths = {"dosbox.conf",
+	                                        ".jsdos/",
+	                                        ".jsdos/dosbox.conf",
+	                                        "GAME.EXE"};
+	const auto plain                     = FindShipped(paths);
+	ASSERT_TRUE(plain);
+	EXPECT_EQ(plain->profile, "default");
+
+	const auto user = ParseProfileFile(
+	        "[[global]]\ndefault_profile = 'jsdos-bundle'\n", "user");
+	const auto named = FindPackage(BuildWorkingList(user, ReadShipped()).order,
+	                               Entries(paths));
+	ASSERT_TRUE(named);
+	EXPECT_EQ(named->profile, "jsdos-bundle");
+}
+
+TEST(PackageProfileShipped, AJsdosBundle)
+{
+	const std::vector<std::string> paths = {".jsdos/",
+	                                        ".jsdos/dosbox.conf",
+	                                        ".jsdos/jsdos.json",
+	                                        "CHECK_ND.EXE"};
+	const auto m                         = FindShipped(paths);
+	ASSERT_TRUE(m);
+	EXPECT_EQ(m->profile, "jsdos-bundle");
+	EXPECT_EQ(m->working_dir, "/");
+	EXPECT_EQ(AllConfs(paths, *m),
+	          (std::vector<std::vector<std::string>>{{".jsdos/dosbox.conf"}}));
 }
 
 // GOG Descent: the pair at the root, client, server and settings beside it.

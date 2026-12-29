@@ -162,6 +162,33 @@ TEST_F(PackageStartTest, ChainedConfsFollowTheConf)
 	EXPECT_EQ(package->confs[1].text, "[autoexec]\nGAME\n");
 }
 
+TEST_F(PackageStartTest, ARootWorkingFolderCountsFromTheArchiveRoot)
+{
+	PackageProfile::Profile jsdos = {};
+	jsdos.name                    = "jsdos";
+	jsdos.paths                   = {".jsdos"};
+	jsdos.files                   = {"dosbox.conf"};
+	jsdos.working_dir             = "/";
+	const auto zip                = Zip("game.jsdos",
+                             {
+                                     {".jsdos/dosbox.conf", ConfText},
+                                     {          "GAME.EXE",       "MZ"}
+        });
+	const auto package = PackageStart::ReadPackage(zip, {jsdos});
+	ASSERT_TRUE(package);
+	ASSERT_EQ(package->confs.size(), 1u);
+	EXPECT_EQ(package->confs[0].name, zip.string() + "/.jsdos/dosbox.conf");
+	EXPECT_EQ(package->confs[0].folder, "");
+
+	const auto game = tmp / "game";
+	WriteFile(game / ".jsdos" / "dosbox.conf", ConfText);
+	WriteFile(game / "GAME.EXE", "MZ");
+	const auto folder = PackageStart::ReadPackage(game, {jsdos});
+	ASSERT_TRUE(folder);
+	ASSERT_EQ(folder->confs.size(), 1u);
+	EXPECT_EQ(folder->confs[0].folder, "");
+}
+
 // Several games: the conf at the archive's root counts, if there is one.
 TEST_F(PackageStartTest, SeveralGamesTakeTheConfAtTheRoot)
 {

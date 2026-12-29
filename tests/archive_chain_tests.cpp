@@ -43,6 +43,21 @@ TEST(IsArchiveName, RecognisesArchiveExtensions)
 	EXPECT_TRUE(IsArchiveName("files.tar.lzma"));
 }
 
+TEST(IsArchiveName, RecognisesAJsdosBundle)
+{
+	EXPECT_TRUE(IsArchiveName("checkers.jsdos"));
+	EXPECT_TRUE(IsArchiveName("CHECKERS.JSDOS"));
+	EXPECT_FALSE(IsArchiveName("jsdos"));
+}
+
+// Every js-dos bundle holds a folder named .jsdos.
+TEST(IsArchiveName, AnEndingAloneIsNoArchiveName)
+{
+	EXPECT_FALSE(IsArchiveName(".jsdos"));
+	EXPECT_FALSE(IsArchiveName(".zip"));
+	EXPECT_FALSE(IsArchiveName(".tar.gz"));
+}
+
 TEST(IsArchiveName, RejectsNonArchiveNames)
 {
 	EXPECT_FALSE(IsArchiveName("disk1.img"));
@@ -63,6 +78,17 @@ TEST(SplitChain, APlainMemberHasNoLevels)
 	ASSERT_TRUE(chain);
 	EXPECT_TRUE(chain->levels.empty());
 	EXPECT_EQ(chain->host.member, "disk1.img");
+}
+
+TEST(SplitChain, ABundlesJsdosFolderIsNoLevel)
+{
+	MemberPath host  = {};
+	host.archive     = "/tmp/game.jsdos";
+	host.member      = ".jsdos/disk1.img";
+	const auto chain = SplitChain(host);
+	ASSERT_TRUE(chain);
+	EXPECT_TRUE(chain->levels.empty());
+	EXPECT_EQ(chain->host.member, ".jsdos/disk1.img");
 }
 
 TEST(SplitChain, ADirectoryMemberHasNoLevels)

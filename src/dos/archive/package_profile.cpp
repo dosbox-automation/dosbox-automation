@@ -201,8 +201,10 @@ std::optional<std::string> ReadProfile(const ArchiveToml::Table& table, Profile&
 	}
 	if (table.Find(KeyWorkingDir)) {
 		auto folder = table.String(KeyWorkingDir);
-		if (!folder || !IsPlainFileName(*folder)) {
-			return std::string(KeyWorkingDir) + " must be one folder name";
+		if (!folder ||
+		    (*folder != ArchiveRoot && !IsPlainFileName(*folder))) {
+			return std::string(KeyWorkingDir) +
+			       " must be one folder name or \"/\"";
 		}
 		profile.working_dir = std::move(*folder);
 	}

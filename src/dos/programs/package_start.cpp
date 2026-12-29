@@ -54,13 +54,17 @@ bool SameIgnoringCase(const std::string_view a, const std::string_view b)
 	       });
 }
 
-// Where a conf's relative MOUNT paths count from: the profile's working
-// folder beside the conf when the archive has it, as the archive spells it.
+// Where a conf's relative MOUNT paths count from: the root for ArchiveRoot,
+// else the profile's working folder beside the conf when the archive has it,
+// as the archive spells it.
 std::string BaseFolder(const std::string& conf_folder, const std::string& working_dir,
                        const std::vector<Entry>& entries)
 {
 	if (working_dir.empty()) {
 		return conf_folder;
+	}
+	if (working_dir == PackageProfile::ArchiveRoot) {
+		return {};
 	}
 	const auto wanted = conf_folder.empty() ? working_dir
 	                                        : conf_folder + "/" + working_dir;

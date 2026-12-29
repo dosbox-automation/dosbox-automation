@@ -20,6 +20,7 @@ namespace PackageProfile {
 constexpr std::string_view FileName    = "package-profiles.toml";
 constexpr std::string_view DefaultName = "default";
 constexpr std::string_view GlobalName  = "global";
+constexpr std::string_view ArchiveRoot = "/";
 
 struct Profile {
 	std::string name                 = {};
@@ -27,8 +28,8 @@ struct Profile {
 	std::vector<std::string> paths   = {"."};
 	std::vector<std::string> files   = {};
 	std::vector<std::string> chained = {};
-	// The folder beside the conf DOSBox runs from; relative MOUNT paths
-	// count from it when the archive has it.
+	// The folder beside the conf DOSBox runs from, or ArchiveRoot; relative
+	// MOUNT paths count from it when the archive has it.
 	std::string working_dir = {};
 };
 

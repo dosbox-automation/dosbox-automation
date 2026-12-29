@@ -34,7 +34,7 @@ struct Conf {
 	// "<archive>/<member>": the conf's name in the log and the autoexec row.
 	std::string name = {};
 	std::string text = {};
-	// The conf's own folder inside the archive (utf8, "" for the root).
+	// The folder its relative MOUNT paths count from (utf8, "" for the root).
 	std::string folder = {};
 	// In a game folder, the conf's file on the host; empty in an archive.
 	std::filesystem::path host_file = {};

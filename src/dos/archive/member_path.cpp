@@ -125,7 +125,9 @@ std::optional<std::filesystem::path> PathFromUtf8(const std::string_view utf8)
 
 namespace {
 
+// A js-dos bundle is a zip (js-dos.com, "Bundles cookbook").
 const char* archive_suffixes[] = {".zip",
+                                  ".jsdos",
                                   ".rar",
                                   ".7z",
                                   ".tar",
@@ -139,12 +141,14 @@ const char* archive_suffixes[] = {".zip",
                                   ".tbz2",
                                   ".tar.lzma"};
 
+// An ending alone is a folder's name, as the .jsdos inside every bundle.
 bool HasArchiveSuffix(const std::string& lower)
 {
 	return std::any_of(std::begin(archive_suffixes),
 	                   std::end(archive_suffixes),
-	                   [&](const char* suffix) {
-		                   return lower.ends_with(suffix);
+	                   [&](const std::string_view suffix) {
+		                   return lower.size() > suffix.size() &&
+		                          lower.ends_with(suffix);
 	                   });
 }
 

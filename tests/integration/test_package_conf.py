@@ -44,6 +44,17 @@ def test_the_package_conf_sets_and_starts_as_a_working_folder_would(tmp_path):
     assert "386" in saved(tmp_path, "CPU.TXT")
 
 
+def test_a_jsdos_bundle_starts_with_its_conf_from_the_bundle_root(tmp_path):
+    bundle = build_program_zip(tmp_path / "game.jsdos", {
+        ".jsdos/dosbox.conf": PACKAGE_CONF,
+        "GAME.BAT": DONE_BAT,
+        "OTHER.BAT": PACKAGE_BAT,
+    })
+    assert run_to_exit(tmp_path, [str(bundle)]) == 0
+    assert sidecar_files(tmp_path) == ["CPU.TXT", "PKG.TXT"]
+    assert "386" in saved(tmp_path, "CPU.TXT")
+
+
 def test_a_dash_conf_wins_and_the_package_still_starts(tmp_path):
     zip_path = build_package(tmp_path)
     extra = tmp_path / "launcher.conf"
