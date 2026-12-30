@@ -163,6 +163,7 @@ add_executable(dosbox_tests
     volume_label_tests.cpp
     webserver_auth_tests.cpp
     capture_audio_tests.cpp
+    image_capturer_tests.cpp
     conf_anchor_tests.cpp
     host_only_tests.cpp
     webserver_bridge_tests.cpp

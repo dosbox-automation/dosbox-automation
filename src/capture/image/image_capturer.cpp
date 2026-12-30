@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText:  2023-2026 The DOSBox Staging Team
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 dosbox-automation contributors
 
 #include "image_capturer.h"
 
@@ -98,10 +99,13 @@ bool ImageCapturer::IsCaptureRequested() const
 	       state.grouped != CaptureState::Off;
 }
 
+// In host-rate presentation a present can come before the frame end that
+// names the file, so the rendered image waits for that frame end.
 bool ImageCapturer::IsRenderedCaptureRequested() const
 {
-	return state.rendered != CaptureState::Off ||
-	       (state.grouped != CaptureState::Off && grouped_mode.wants_rendered);
+	return state.rendered == CaptureState::InProgress ||
+	       (state.grouped == CaptureState::InProgress &&
+	        grouped_mode.wants_rendered);
 }
 
 void ImageCapturer::MaybeCaptureImage(const RenderedImage& image)
@@ -155,6 +159,9 @@ void ImageCapturer::MaybeCaptureImage(const RenderedImage& image)
 	// We can pass in any of the image types; it doesn't matter which.
 	const auto index = get_next_capture_index(CaptureType::RawImage);
 	if (!index) {
+		// A request left pending would be retried at every frame end.
+		state.rendered = CaptureState::Off;
+		state.grouped  = CaptureState::Off;
 		return;
 	}
 	if (capture_raw) {
@@ -173,6 +180,9 @@ void ImageCapturer::MaybeCaptureImage(const RenderedImage& image)
 	if (capture_rendered) {
 		rendered_path = generate_capture_filename(CaptureType::RenderedImage,
 		                                          index);
+		if (state.grouped == CaptureState::Off) {
+			state.rendered = CaptureState::InProgress;
+		}
 	}
 }
 
