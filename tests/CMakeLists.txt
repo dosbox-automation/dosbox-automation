@@ -88,6 +88,7 @@ add_executable(dosbox_tests
     drive_union_tests.cpp
     command_line_tests.cpp
     config_help_tests.cpp
+    dos_fcb_io_tests.cpp
     dos_files_tests.cpp
     dos_int21_subfunction_tests.cpp
     dos_settings_tests.cpp

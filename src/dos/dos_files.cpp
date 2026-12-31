@@ -12,8 +12,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 #include "dosbox.h"
 #include "dos_windows.h"
@@ -547,6 +550,141 @@ static bool PathExists(const char* const name)
 	return true;
 }
 
+// FCBIO.ASM FCBRegen finds an FCB's file again by the cluster DOS keeps in
+// its reserved bytes; here each open gets a token for the drive and DOS name
+// it resolved. Past the cap the least recently used eighth goes at once.
+struct FcbFileRecord {
+	uint8_t drive      = 0;
+	std::string name   = {};
+	bool device        = false;
+	uint64_t last_used = 0;
+};
+
+constexpr uint32_t FcbFirstToken = 0x46430001;
+constexpr size_t FcbRecordCap    = 65536;
+
+static std::unordered_map<uint32_t, FcbFileRecord> fcb_records = {};
+static uint32_t fcb_next_token                                 = FcbFirstToken;
+static uint64_t fcb_use_count                                  = 0;
+
+static std::optional<FcbFileRecord> fcb_record_for(const char* name)
+{
+	if (const auto device = DOS_FindDevice(name); device != DOS_DEVICES) {
+		return FcbFileRecord{0, Devices[device]->GetName(), true};
+	}
+	char fullname[DOS_PATHLENGTH] = {};
+	uint8_t drive                 = 0;
+	if (!DOS_MakeName(name, fullname, &drive)) {
+		return std::nullopt;
+	}
+	// A blank FCB extension leaves a dot that a rename by path does not have.
+	std::string resolved = fullname;
+	if (!resolved.empty() && resolved.back() == '.') {
+		resolved.pop_back();
+	}
+	return FcbFileRecord{drive, std::move(resolved), false};
+}
+
+static void drop_least_used_fcb_records()
+{
+	std::vector<std::pair<uint64_t, uint32_t>> ages = {};
+	ages.reserve(fcb_records.size());
+	for (const auto& [token, record] : fcb_records) {
+		ages.emplace_back(record.last_used, token);
+	}
+	const auto cut = ages.begin() + static_cast<std::ptrdiff_t>(ages.size() / 8);
+	std::nth_element(ages.begin(), cut, ages.end());
+	for (auto it = ages.begin(); it != cut; ++it) {
+		fcb_records.erase(it->second);
+	}
+}
+
+static uint32_t new_fcb_token(std::optional<FcbFileRecord> record)
+{
+	const auto token = fcb_next_token++;
+	if (!record) {
+		return token;
+	}
+	if (fcb_records.size() >= FcbRecordCap) {
+		drop_least_used_fcb_records();
+	}
+	record->last_used  = ++fcb_use_count;
+	fcb_records[token] = std::move(*record);
+	return token;
+}
+
+static bool is_below(const std::string& name, const std::string& dir)
+{
+	return name.size() > dir.size() && name.compare(0, dir.size(), dir) == 0 &&
+	       name[dir.size()] == '\\';
+}
+
+// $FCB_Rename leaves an open FCB on its file, and a renamed directory keeps
+// its files' clusters; the records follow the names.
+static void fcb_follow_rename(const uint8_t drive, const char* old_name,
+                              const char* new_name)
+{
+	const std::string from = old_name;
+	const std::string to   = new_name;
+	for (auto& [token, record] : fcb_records) {
+		if (record.device || record.drive != drive) {
+			continue;
+		}
+		if (record.name == from) {
+			record.name = to;
+		} else if (is_below(record.name, from)) {
+			record.name = to + record.name.substr(from.size());
+		}
+	}
+}
+
+// The full name may be longer than DOS_MakeName takes as input, and APPEND
+// must not find another file, so the recorded file is opened on its drive.
+static bool open_fcb_record(const FcbFileRecord& record, uint8_t& handle)
+{
+	if (record.device) {
+		uint16_t entry = 0;
+		if (!DOS_OpenFile(record.name.c_str(), OPEN_READWRITE, &entry, true)) {
+			return false;
+		}
+		handle = static_cast<uint8_t>(entry);
+		return true;
+	}
+	const auto drive = Drives.at(record.drive);
+	if (!drive || file_is_locked(record.name.c_str(), record.drive, OPEN_READWRITE)) {
+		return false;
+	}
+	FatAttributeFlags attr = {};
+	if (drive->GetFileAttr(record.name.c_str(), &attr) &&
+	    (attr.directory || attr.volume)) {
+		return false;
+	}
+	uint8_t free_slot = DOS_FILES;
+	for (uint8_t i = 0; i < DOS_FILES; ++i) {
+		if (!Files[i]) {
+			free_slot = i;
+			break;
+		}
+	}
+	if (free_slot == DOS_FILES) {
+		return false;
+	}
+	const auto old_errorcode = dos.errorcode;
+	dos.errorcode            = 0;
+	auto file                = drive->FileOpen(record.name.c_str(), OPEN_READWRITE);
+	const auto open_error    = dos.errorcode;
+	dos.errorcode            = old_errorcode;
+	if (!file || open_error == DOSERR_ACCESS_CODE_INVALID ||
+	    open_error == DOSERR_DRIVE_NOT_READY) {
+		return false;
+	}
+	file->SetDrive(record.drive);
+	file->AddRef();
+	Files[free_slot] = std::move(file);
+	handle           = free_slot;
+	return true;
+}
+
 bool DOS_Rename(const char* const oldname, const char* const newname)
 {
 	uint8_t driveold;char fullold[DOS_PATHLENGTH];
@@ -589,6 +727,7 @@ bool DOS_Rename(const char* const oldname, const char* const newname)
 	}
 
 	if (new_ptr->Rename(fullold, fullnew)) {
+		fcb_follow_rename(driveold, fullold, fullnew);
 		return true;
 	}
 	/* Rename failed despite checks => no access */
@@ -1088,7 +1227,8 @@ static bool open_file(const char* name, uint8_t flags, uint16_t* entry, bool fcb
 // MS-DOS 4.0 APPEND.ASM, handle_open: only "file not found" starts the
 // search, and the caller sees the first error when no directory has the file.
 static bool open_from_append_list(const char* name, uint8_t flags,
-                                  uint16_t* entry, bool fcb)
+                                  uint16_t* entry, bool fcb,
+                                  std::string* opened_name = nullptr)
 {
 	const auto first_error = dos.errorcode;
 	if (first_error != DOSERR_FILE_NOT_FOUND) {
@@ -1097,6 +1237,9 @@ static bool open_from_append_list(const char* name, uint8_t flags,
 	for (const auto& candidate : AppendCommand::SearchCandidates(
 	             name, AppendCommand::SearchKind::Open, fcb)) {
 		if (open_file(candidate.c_str(), flags, entry, fcb)) {
+			if (opened_name) {
+				*opened_name = candidate;
+			}
 			return true;
 		}
 		if (!is_not_found_error(dos.errorcode)) {
@@ -1599,6 +1742,62 @@ static void SaveFindResult(DOS_FCB& find_fcb)
 	              search_result.attr);
 }
 
+static bool is_fcb_file(const DOS_FCB& fcb, const uint8_t handle)
+{
+	return handle < DOS_FILES && Files[handle] &&
+	       Files[handle]->fcb_token == fcb.GetFileToken();
+}
+
+static void attach_fcb_file(DOS_FCB& fcb, const uint8_t handle, const uint32_t token)
+{
+	Files[handle]->fcb_token = token;
+	fcb.SetFileToken(token);
+	uint8_t old_handle = 0;
+	uint16_t rec_size  = 0;
+	fcb.GetSeqData(old_handle, rec_size);
+	fcb.SetSeqData(handle, rec_size);
+}
+
+// The record holds what the open resolved, so a later CHDIR, a changed
+// default drive or new name bytes leave the FCB on its file.
+static void attach_opened_fcb_file(DOS_FCB& fcb, const uint8_t handle,
+                                   const char* name)
+{
+	attach_fcb_file(fcb, handle, new_fcb_token(name ? fcb_record_for(name) : std::nullopt));
+}
+
+// CheckFCB's process test guards against a recycled SFT; the token covers
+// that here, and FCBRegen gives another process the same file anyway.
+static bool fcb_names_its_file(DOS_FCB& fcb)
+{
+	uint8_t handle    = 0;
+	uint16_t rec_size = 0;
+	fcb.GetSeqData(handle, rec_size);
+	const auto token  = fcb.GetFileToken();
+	const auto record = fcb_records.find(token);
+	if (record != fcb_records.end()) {
+		record->second.last_used = ++fcb_use_count;
+	}
+	if (is_fcb_file(fcb, handle)) {
+		return true;
+	}
+	if (record == fcb_records.end()) {
+		return false;
+	}
+	for (uint8_t i = 0; i < DOS_FILES; ++i) {
+		if (Files[i] && Files[i]->fcb_token == token) {
+			attach_fcb_file(fcb, i, token);
+			return true;
+		}
+	}
+	uint8_t reopened = 0;
+	if (!open_fcb_record(record->second, reopened)) {
+		return false;
+	}
+	attach_fcb_file(fcb, reopened, token);
+	return true;
+}
+
 bool DOS_FCBCreate(uint16_t seg, uint16_t offset)
 {
 	DOS_FCB fcb(seg, offset);
@@ -1615,6 +1814,9 @@ bool DOS_FCBCreate(uint16_t seg, uint16_t offset)
 		return false;
 	}
 	fcb.FileOpen((uint8_t)handle);
+	const bool label = attr == FatAttributeFlags::Volume;
+	attach_opened_fcb_file(fcb, static_cast<uint8_t>(handle),
+	                       label ? nullptr : shortname);
 	return true;
 }
 
@@ -1647,8 +1849,13 @@ bool DOS_FCBOpen(uint16_t seg, uint16_t offset)
 	if (!DOS_MakeName(shortname, fullname, &drive))
 		return false;
 
-	if (!DOS_OpenFile(shortname,OPEN_READWRITE,&handle,true)) return false;
+	std::string opened_name = shortname;
+	if (!open_file(shortname, OPEN_READWRITE, &handle, true) &&
+	    !open_from_append_list(shortname, OPEN_READWRITE, &handle, true, &opened_name)) {
+		return false;
+	}
 	fcb.FileOpen((uint8_t)handle);
+	attach_opened_fcb_file(fcb, static_cast<uint8_t>(handle), opened_name.c_str());
 	return true;
 }
 
@@ -1660,7 +1867,10 @@ bool DOS_FCBClose(uint16_t seg, uint16_t offset)
 	}
 	uint8_t fhandle;
 	fcb.FileClose(fhandle);
-	DOS_CloseFile(fhandle,true);
+	// FCBIO.ASM $FCB_Close succeeds when the FCB names no file of its own.
+	if (is_fcb_file(fcb, fhandle)) {
+		DOS_CloseFile(fhandle, true);
+	}
 	return true;
 }
 
@@ -1696,14 +1906,12 @@ bool DOS_FCBFindNext(uint16_t seg, uint16_t offset)
 uint8_t DOS_FCBRead(uint16_t seg, uint16_t offset, uint16_t recno)
 {
 	DOS_FCB fcb(seg, offset);
+	if (!fcb_names_its_file(fcb)) {
+		return FCB_READ_NODATA;
+	}
 	uint8_t fhandle, cur_rec;
 	uint16_t cur_block, rec_size;
 	fcb.GetSeqData(fhandle,rec_size);
-	if (fhandle==0xff && rec_size!=0) {
-		if (!DOS_FCBOpen(seg,offset)) return FCB_READ_NODATA;
-		LOG(LOG_FCB,LOG_WARN)("Reopened closed FCB");
-		fcb.GetSeqData(fhandle,rec_size);
-	}
 	if (rec_size == 0) {
 		rec_size = 128;
 		fcb.SetSeqData(fhandle,rec_size);
@@ -1729,14 +1937,12 @@ uint8_t DOS_FCBRead(uint16_t seg, uint16_t offset, uint16_t recno)
 uint8_t DOS_FCBWrite(uint16_t seg, uint16_t offset, uint16_t recno)
 {
 	DOS_FCB fcb(seg, offset);
+	if (!fcb_names_its_file(fcb)) {
+		return FCB_ERR_WRITE;
+	}
 	uint8_t fhandle, cur_rec;
 	uint16_t cur_block, rec_size;
 	fcb.GetSeqData(fhandle,rec_size);
-	if (fhandle==0xff && rec_size!=0) {
-		if (!DOS_FCBOpen(seg,offset)) return FCB_READ_NODATA;
-		LOG(LOG_FCB,LOG_WARN)("Reopened closed FCB");
-		fcb.GetSeqData(fhandle,rec_size);
-	}
 	if (rec_size == 0) {
 		rec_size = 128;
 		fcb.SetSeqData(fhandle,rec_size);
@@ -1766,9 +1972,16 @@ uint8_t DOS_FCBWrite(uint16_t seg, uint16_t offset, uint16_t recno)
 uint8_t DOS_FCBIncreaseSize(uint16_t seg, uint16_t offset)
 {
 	DOS_FCB fcb(seg, offset);
+	if (!fcb_names_its_file(fcb)) {
+		return FCB_ERR_WRITE;
+	}
 	uint8_t fhandle, cur_rec;
 	uint16_t cur_block, rec_size;
 	fcb.GetSeqData(fhandle,rec_size);
+	if (rec_size == 0) {
+		rec_size = 128;
+		fcb.SetSeqData(fhandle, rec_size);
+	}
 	fcb.GetRecord(cur_block,cur_rec);
 	uint32_t pos=((cur_block*128)+cur_rec)*rec_size;
 	if (!DOS_SeekFile(fhandle,&pos,DOS_SEEK_SET,true)) return FCB_ERR_WRITE; 
@@ -1806,6 +2019,10 @@ uint8_t DOS_FCBRandomRead(uint16_t seg, uint16_t offset, uint16_t* numRec, bool 
 	uint8_t error=0;
 	uint16_t count;
 
+	// FCBIO2.ASM FCBIO checks the FCB before it looks at the count.
+	if (*numRec == 0 && !fcb_names_its_file(fcb)) {
+		return FCB_READ_NODATA;
+	}
 	/* Set the correct record from the random data */
 	const uint32_t random = fcb.GetRandom();
 	fcb.SetRecord((uint16_t)(random / 128),(uint8_t)(random & 127));
@@ -1846,7 +2063,7 @@ uint8_t DOS_FCBRandomWrite(uint16_t seg, uint16_t offset, uint16_t* numRec, bool
 		}
 		*numRec=count;
 	} else {
-		DOS_FCBIncreaseSize(seg,offset);
+		error = DOS_FCBIncreaseSize(seg, offset);
 	}
 	uint16_t new_block;uint8_t new_rec;
 	fcb.GetRecord(new_block,new_rec);

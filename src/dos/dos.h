@@ -876,6 +876,9 @@ public:
 
 	bool Valid() const;
 
+	void SetFileToken(uint32_t token) { SSET_DWORD(sFCB, file_token, token); }
+	uint32_t GetFileToken() const { return SGET_DWORD(sFCB, file_token); }
+
 	void ClearBlockRecsize();
 
 private:
@@ -900,7 +903,9 @@ private:
 		/* Maybe swap file_handle and sft_entries now that fcbs
 		 * aren't stored in the psp filetable anymore */
 		uint8_t file_handle;
-		uint8_t reserved[4];
+		// Names the file the FCB opened, in the bytes where DOS keeps its
+		// own record of it (FCBIO.ASM SaveFCBInfo).
+		uint32_t file_token;
 		/* end */
 		uint8_t  cur_rec;			/* Current record in current block */
 		uint32_t rndm;			/* Current relative record number */

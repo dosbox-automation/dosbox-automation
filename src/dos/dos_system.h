@@ -136,6 +136,8 @@ public:
 	std::string name = {};
 	FlushTimeOnClose flush_time_on_close = FlushTimeOnClose::NoUpdate;
 	std::vector<FileRegionLock> region_locks = {};
+	// Only an FCB open sets it; a handle open leaves it empty.
+	std::optional<uint32_t> fcb_token = {};
 	/* Some Device Specific Stuff */
 private:
 	uint8_t hdrive = 0xff;

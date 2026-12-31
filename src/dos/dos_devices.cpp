@@ -476,6 +476,7 @@ DOS_File &DOS_File::operator=(const DOS_File &orig)
 	flush_time_on_close = orig.flush_time_on_close;
 	hdrive=orig.hdrive;
 	name = orig.name;
+	fcb_token = orig.fcb_token;
 	return *this;
 }
 
