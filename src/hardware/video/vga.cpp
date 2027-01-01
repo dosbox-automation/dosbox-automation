@@ -49,13 +49,16 @@ static void refresh_derived_state(const VGAModes mode)
 {
 	switch (mode) {
 	case M_EGA:
-	case M_LIN4: VGA_ExpandPlanesIntoPixelBuffer(); break;
+	case M_LIN4:
+		VGA_ExpandPlanesIntoPixelBuffer();
+		VGA_DAC_RefreshAttributeMappedColors();
+		break;
 	case M_VGA:
 		VGA_RebuildChainedPixelCache();
 		VGA_DACSetEntirePalette();
 		break;
 	case M_LIN8: VGA_DACSetEntirePalette(); break;
-	default: break;
+	default: VGA_DAC_RefreshAttributeMappedColors(); break;
 	}
 }
 

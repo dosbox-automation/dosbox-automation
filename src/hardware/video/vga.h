@@ -1187,6 +1187,7 @@ void VGA_SetRefreshRateMode(const std::string& pref);
 double VGA_GetRefreshRate();
 
 void VGA_DACSetEntirePalette(void);
+void VGA_DAC_RefreshAttributeMappedColors();
 void VGA_ExpandPlanesIntoPixelBuffer();
 void VGA_RebuildChainedPixelCache();
 void VGA_StartRetrace(void);

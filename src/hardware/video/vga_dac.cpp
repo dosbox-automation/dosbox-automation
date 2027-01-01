@@ -166,11 +166,22 @@ static void vga_dac_send_color(const uint8_t palette_idx, const uint8_t color_id
 	ReelMagic_RENDER_SetPalette(palette_idx, r8, g8, b8);
 }
 
+// IMS G171 data sheet, "The Pixel Mask register": the mask ANDs the pixel
+// address the DAC receives. Outside 256 colours the first sixteen entries
+// receive the attribute controller's output, not the attribute (ada-2oiw).
+static uint8_t dac_index_for(const uint8_t palette_idx)
+{
+	const bool is_attribute_mapped = vga.mode != M_VGA && vga.mode != M_LIN8 &&
+	                                 palette_idx < NumCgaColors;
+	const uint8_t pixel_address = is_attribute_mapped
+	                                    ? vga.dac.combine[palette_idx]
+	                                    : palette_idx;
+	return pixel_address & vga.dac.pel_mask;
+}
+
 static void vga_dac_update_color(const uint8_t palette_idx)
 {
-	const uint8_t color_idx = palette_idx & vga.dac.pel_mask;
-
-	vga_dac_send_color(palette_idx, color_idx);
+	vga_dac_send_color(palette_idx, dac_index_for(palette_idx));
 }
 
 static void write_p3c6(io_port_t, io_val_t value, io_width_t)
@@ -182,7 +193,11 @@ static void write_p3c6(io_port_t, io_val_t value, io_width_t)
 #endif
 		vga.dac.pel_mask = val;
 
-		for (auto i = 0; i < NumVgaColors; ++i) {
+		// Outside 256 colours only the first sixteen entries are shown;
+		// entering 256 colours refills the rest.
+		const bool is_256_colour = vga.mode == M_VGA || vga.mode == M_LIN8;
+		const auto shown = is_256_colour ? NumVgaColors : NumCgaColors;
+		for (auto i = 0; i < shown; ++i) {
 			const auto palette_idx = check_cast<uint8_t>(i);
 			vga_dac_update_color(palette_idx);
 		}
@@ -276,7 +291,7 @@ static void write_p3c9(io_port_t, io_val_t value, io_width_t)
 				const auto palette_idx = i;
 				const auto color_idx   = vga.dac.write_index;
 
-				if (vga.dac.combine[palette_idx] == color_idx) {
+				if (dac_index_for(palette_idx) == color_idx) {
 					vga_dac_send_color(palette_idx, color_idx);
 				}
 			}
@@ -340,7 +355,16 @@ void VGA_DAC_CombineColor(const uint8_t palette_idx, const uint8_t color_idx)
 			break;
 		}
 		[[fallthrough]];
-	default: vga_dac_send_color(palette_idx, color_idx);
+	default:
+		vga_dac_send_color(palette_idx,
+		                   static_cast<uint8_t>(color_idx & vga.dac.pel_mask));
+	}
+}
+
+void VGA_DAC_RefreshAttributeMappedColors()
+{
+	for (auto i = 0; i < NumCgaColors; ++i) {
+		vga_dac_update_color(check_cast<uint8_t>(i));
 	}
 }
 

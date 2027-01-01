@@ -74,6 +74,7 @@ add_executable(dosbox_tests
     batch_file_tests.cpp
     bda_cursor_type_tests.cpp
     vga_text_panning_tests.cpp
+    vga_dac_pel_mask_tests.cpp
     vga_mode_switch_tests.cpp
     bit_view_tests.cpp
     bitops_tests.cpp
