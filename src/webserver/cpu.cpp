@@ -5,6 +5,7 @@
 #include "private/cpu.h"
 #include "bridge.h"
 #include "input.h"
+#include "private/request_json.h"
 #include "webserver.h"
 
 #include "base64/base64.h"
@@ -120,10 +121,10 @@ void WriteRegisterCommand::Execute()
 
 void WriteRegisterCommand::Put(const httplib::Request& req, httplib::Response& res)
 {
-	auto j = json::parse(req.body);
+	auto j = RequestJson::ParseBody(req.body);
 
 	const auto name  = j.at("register").get<std::string>();
-	const auto value = j.at("value").get<uint32_t>();
+	const auto value = RequestJson::RequireUint32(j, "value");
 
 	auto ref = RegisterKind(name);
 	if (ref.reg_class == RegClass::Unknown) {
@@ -198,26 +199,10 @@ void CyclesCommand::Get(const httplib::Request&, httplib::Response& res)
 
 void CyclesCommand::Put(const httplib::Request& req, httplib::Response& res)
 {
-	const auto j = json::parse(req.body);
+	const auto j = RequestJson::ParseBody(req.body);
 
-	if (!j.contains("cycles") || !j["cycles"].is_number_integer()) {
-		res.status = 400;
-		json err;
-		err["error"] = "Field 'cycles' must be an integer";
-		send_json(res, err);
-		return;
-	}
-	const auto cycles = j["cycles"].get<int>();
-
-	if (cycles < CpuCyclesMin || cycles > CpuCyclesMax) {
-		res.status = 400;
-		json err;
-		err["error"] = format_str("Field 'cycles' must be %d..%d",
-		                          CpuCyclesMin,
-		                          CpuCyclesMax);
-		send_json(res, err);
-		return;
-	}
+	const auto cycles = static_cast<int>(
+	        RequestJson::RequireInteger(j, "cycles", CpuCyclesMin, CpuCyclesMax));
 
 	CyclesCommand cmd(cycles);
 	cmd.WaitForCompletion();

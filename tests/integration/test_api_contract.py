@@ -527,6 +527,65 @@ def test_freeze_post_with_a_bad_number_freezes_nothing(dosbox, body):
         dosbox.memory_freeze_clear()
 
 
+# A number the route cannot take is a 400, never a truncated or wrapped one
+# (ada-nezj); 651264 is the fixture's address 9F000h.
+@pytest.mark.parametrize("method,path,body", [
+    ("PUT", "/api/v1/cpu/register", '{"register": "eax", "value": 16.9}'),
+    ("PUT", "/api/v1/cpu/register", '{"register": "eax", "value": -1}'),
+    ("PUT", "/api/v1/cpu/register", '{"register": "eax", "value": 4294967312}'),
+    ("PUT", "/api/v1/cpu/register",
+     '{"register": "eax", "value": 1, "value": 2}'),
+    ("PUT", "/api/v1/cpu/cycles", '{"cycles": 4294968296}'),
+    ("PUT", "/api/v1/io/port", '{"port": 128.7, "value": 0}'),
+    ("PUT", "/api/v1/io/port", '{"port": -4294967168, "value": 0}'),
+    ("PUT", "/api/v1/io/port", '{"port": 4294967424, "value": 0}'),
+    ("PUT", "/api/v1/io/port", '{"port": 128, "value": 1.5}'),
+    ("PUT", "/api/v1/io/port", '{"port": 128, "value": 511}'),
+    ("PUT", "/api/v1/io/port", '{"port": 128, "value": 0, "width": 1.9}'),
+    ("POST", "/api/v1/memory/search",
+     '{"value": 1.5, "start": 651264, "end": 651280}'),
+    ("POST", "/api/v1/memory/search",
+     '{"value": 1, "start": -4294316032, "end": 651280}'),
+    ("POST", "/api/v1/memory/search",
+     '{"value": 1, "start": 651264, "end": 4295618576}'),
+    ("POST", "/api/v1/memory/search",
+     '{"value": 256, "width": 1, "start": 651264, "end": 651280}'),
+    ("POST", "/api/v1/memory/search",
+     '{"value": 1, "width": 2.9, "start": 651264, "end": 651280}'),
+    ("POST", "/api/v1/memory/freeze",
+     '{"address": 651264, "value": 300, "width": 1}'),
+    ("POST", "/api/v1/memory/freeze",
+     '{"address": 651264, "address": 651280, "value": 1}'),
+    ("POST", "/api/v1/input/sequence",
+     '{"events": [{"type": "key", "key": "KBD_a", "frame": 1.5}]}'),
+    ("POST", "/api/v1/input/sequence",
+     '{"events": [{"type": "mouse_move", "x_rel": 1e300}]}'),
+    ("POST", "/api/v1/input/sequence",
+     '{"events": [{"type": "mouse_wheel", "delta": 1e40}]}'),
+    ("POST", "/api/v1/input/type", '{"text": "a", "cps": 0}'),
+    ("POST", "/api/v1/input/type", '{"text": "a", "cps": 1e300}'),
+    ("PUT", "/api/v1/mixer/volume", '{"left": 1e300, "right": 1}'),
+    ("PUT", "/api/v1/mixer/volume", '{"left": 100, "right": 1}'),
+    ("PUT", "/api/v1/mixer/channel/SPKR", '{"left": 1, "right": 1e300}'),
+])
+def test_a_number_the_route_cannot_take_is_refused(dosbox, method, path, body):
+    dosbox.memory_freeze_clear()
+    try:
+        r = dosbox._send(method, path, data=body,
+                         headers={"Content-Type": "application/json"})
+        assert r.status_code == 400, r.text
+        assert _frozen(dosbox) == []
+    finally:
+        dosbox.memory_freeze_clear()
+
+
+def test_a_refused_number_names_its_field(dosbox):
+    r = dosbox._send("PUT", "/api/v1/io/port", data='{"port": 128.7, "value": 0}',
+                     headers={"Content-Type": "application/json"})
+    assert r.status_code == 400, r.text
+    assert "'port'" in r.json()["error"], r.text
+
+
 # ---------------------------------------------------------------------------
 # Recording lifecycle
 # ---------------------------------------------------------------------------
@@ -813,6 +872,33 @@ def test_memory_allocate_and_free(dosbox):
     assert r.status_code == 200
 
 
+# ada-nezj: a fraction, a negative or an overflow used to free the block at
+# the truncated or wrapped address.
+@pytest.mark.parametrize("offset", ["0.9", "-4294967296", "+4294967296",
+                                    "=4294963200"])
+def test_memory_free_with_a_bad_number_frees_nothing(dosbox, offset):
+    addr = dosbox.memory_allocate(256, area="CONV").json()["addr"]
+    if offset.startswith("0."):
+        body = '{"addr": %d%s}' % (addr, offset[1:])
+    elif offset.startswith("="):
+        body = '{"addr": %s}' % offset[1:]
+    else:
+        body = '{"addr": %d}' % (addr + int(offset))
+    r = dosbox._send("POST", "/api/v1/memory/free", data=body,
+                     headers={"Content-Type": "application/json"})
+    assert r.status_code == 400, r.text
+    assert dosbox.memory_free(addr).status_code == 200
+
+
+# Auto cycles can make a recorded 't' step back by under a microsecond; the
+# player waits 0 for it, so the sequence plays.
+def test_a_t_a_little_below_the_previous_one_is_played(dosbox):
+    r = dosbox._send("POST", "/api/v1/input/sequence",
+                     data='{"events": [{"t": 0.0007}, {"t": 0.00035}]}',
+                     headers={"Content-Type": "application/json"})
+    assert r.status_code == 200, r.text
+
+
 def test_memory_allocate_invalid_area(dosbox):
     r = dosbox.session.post(
         dosbox._url("/api/v1/memory/allocate"),
@@ -1016,3 +1102,24 @@ def test_drive_swap_no_path_leak(dosbox):
     r = dosbox.drive_swap("A", "/tmp/does-not-exist-ever.img")  # nosec B108 - fixture path, rejected by the API
     assert r.status_code == 400
     assert "/tmp" not in r.json().get("image", "")  # nosec B108 - fixture path, rejected by the API
+
+
+# Last in the file: on a build without the check such a timeline keeps the
+# replay running for ever, and every later sequence answers 409.
+@pytest.mark.parametrize("event", [
+    '{"delay_ms": 1e300}', '{"t": 1e300}', '{"delay_ms": 86400001}',
+    '{"delay_ms": 50000000}, {"delay_ms": 50000000}',
+    '{"t": 86400000}, {"t": 0}, {"delay_ms": 1}',
+    '{"t": 50000000}, {"t": 0}, {"t": 50000000}',
+    '{"type": "key", "key": "KBD_a", "frame": 1},'
+    ' {"type": "key", "key": "KBD_a", "pressed": false,'
+    ' "frame": 1000000000000000000}',
+    '{"type": "key", "key": "KBD_a", "delay_ms": 1},'
+    ' {"type": "key", "key": "KBD_a", "pressed": false,'
+    ' "frame": 1000000000000000000}',
+])
+def test_a_timeline_beyond_a_day_is_refused(dosbox, event):
+    r = dosbox._send("POST", "/api/v1/input/sequence",
+                     data='{"events": [' + event + ']}',
+                     headers={"Content-Type": "application/json"})
+    assert r.status_code == 400, r.text

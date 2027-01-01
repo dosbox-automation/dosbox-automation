@@ -11,6 +11,7 @@ target_sources(dosboxcommon PRIVATE
   io_port.cpp
   memory.cpp
   mixer.cpp
+  request_json.cpp
   tool_launch.cpp
   tools.cpp
   video.cpp

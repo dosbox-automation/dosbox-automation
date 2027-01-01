@@ -159,6 +159,13 @@ Errors: besides 401 and 503 (below). Full shapes: `/openapi.json`, Swagger at
 | 503 `Emulation busy, retry later`, `Retry-After: 1` | the emulation thread did not take the command in time; nothing ran, send it again |
 | 409 `{"error": ..., "address": N}` | under paging the address is not mapped; nothing touched (203) |
 | 400 `Invalid request parameter` | a path or query value that does not parse |
+| 400 `'port' must be an unsigned 32-bit integer` and the like | a body number that is a fraction, negative, too large or out of its range; the message names the field |
+| 400 `'address' appears twice in one object` | a key given twice in one body object |
+| 400 `'value' does not fit the width` | `/io/port`, `/memory/search`, `/memory/freeze`: 300 with width 1 |
+
+Limits from 0.86.1: `cps` 1 to 1000; mixer gains 0 to 99.99 (MIXER's 9999%);
+a sequence within a day (86,400,000 ms, frames 6,048,000); mouse numbers
+from -65,535 to 65,535.
 
 ## Where things are
 

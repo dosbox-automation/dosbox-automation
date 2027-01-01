@@ -60,7 +60,7 @@ export DOSBOX_API_TOKEN=$TOKEN    # dosboxctl; another port: export DOSBOX_PORT=
 |---|---|---|
 | Line plus Enter | `curl -s -H "$A" -H "$J" -X POST -d '{"text": "dir\n"}' $U/input/type` | `dosboxctl type dir` |
 | Without Enter | `-d '{"text": "dir"}'` | `dosboxctl type --no-enter dir` |
-| Speed | `-d '{"text": "dir\n", "cps": 100}'` (default 30 per s) | `dosboxctl type --cps 100 dir` |
+| Speed | `-d '{"text": "dir\n", "cps": 100}'` (default 30 per s, 1 to 1000) | `dosboxctl type --cps 100 dir` |
 
 - Answer at once: `{"chars": 4, "status": "ok"}`. Typing runs on for chars / cps seconds.
 - Input while typing runs: 409 `{"error": "Replay already in progress"}`. Wait

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <ios>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -273,6 +274,18 @@ TEST_F(GuestMemoryCallersTest, DosFreeAboveTheFirstMegabyteFreesNothing)
 	cmd.Execute();
 
 	EXPECT_EQ(phys_readw(Mcb + 1), 0x1234);
+}
+
+// MEM_ReleasePages follows its handle table unchecked; an address past the
+// guest's memory must not reach it.
+TEST_F(GuestMemoryCallersTest, AFreeBeyondTheGuestsMemoryFreesNothing)
+{
+	for (const uint32_t addr :
+	     {MEM_TotalPages() * uint32_t{MEM_PAGE_SIZE}, uint32_t{0xfffff000}}) {
+		Webserver::FreeMemoryCommand cmd(addr);
+		cmd.Execute();
+		EXPECT_FALSE(cmd.Succeeded()) << std::hex << addr;
+	}
 }
 
 // ada-p0yv: addresses print as hex, never through %p.

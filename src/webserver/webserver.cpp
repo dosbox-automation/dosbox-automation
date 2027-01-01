@@ -15,6 +15,7 @@
 #include "private/freeze.h"
 #include "private/io_port.h"
 #include "private/memory.h"
+#include "private/request_json.h"
 #include "private/shutdown.h"
 #include "private/tools.h"
 #include "video.h"
@@ -92,6 +93,9 @@ void ErrorResponse(std::exception_ptr ep, httplib::Response& res)
 		                 unmapped.address);
 		j["address"] = unmapped.address;
 		res.status   = httplib::StatusCode::Conflict_409;
+	} catch (const RequestJson::FieldError& field) {
+		msg        = field.what();
+		res.status = httplib::StatusCode::BadRequest_400;
 	} catch (const std::invalid_argument&) {
 		msg        = "Invalid request parameter";
 		res.status = httplib::StatusCode::BadRequest_400;

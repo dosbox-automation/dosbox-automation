@@ -2,9 +2,10 @@
 // License: GPL-2.0-or-later. Contact: dosbox-automation-project@trinity2k.net
 //
 
-#include "webserver.h"
-#include "bridge.h"
 #include "private/dos.h"
+#include "bridge.h"
+#include "private/request_json.h"
+#include "webserver.h"
 
 #include <cassert>
 #include <cstdint>
@@ -292,7 +293,7 @@ static uint32_t alloc_size(const json& value, const MemoryArea area)
 
 void AllocMemoryCommand::Post(const httplib::Request& req, httplib::Response& res)
 {
-	auto j = json::parse(req.body);
+	auto j = RequestJson::ParseBody(req.body);
 
 	const auto area = [&]() {
 		using enum MemoryArea;
@@ -378,6 +379,12 @@ void FreeMemoryCommand::Execute()
 		                 addr,
 		                 success);
 	} else {
+		// MEM_ReleasePages follows the handle table without a bounds
+		// check.
+		if (addr / MEM_PAGE_SIZE >= MEM_TotalPages()) {
+			success = false;
+			return;
+		}
 		auto free_before = MEM_FreeTotal();
 		MEM_ReleasePages(addr / MEM_PAGE_SIZE);
 
@@ -393,8 +400,8 @@ void FreeMemoryCommand::Execute()
 
 void FreeMemoryCommand::Post(const httplib::Request& req, httplib::Response& res)
 {
-	auto j        = json::parse(req.body);
-	uint32_t addr = j.at("addr");
+	auto j          = RequestJson::ParseBody(req.body);
+	const auto addr = RequestJson::RequireUint32(j, "addr");
 
 	FreeMemoryCommand cmd(addr);
 	cmd.WaitForCompletion();

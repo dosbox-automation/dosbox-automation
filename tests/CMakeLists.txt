@@ -187,6 +187,7 @@ add_executable(dosbox_tests
     host_path_words_tests.cpp
     webserver_mem_search_tests.cpp
     webserver_freeze_tests.cpp
+    webserver_request_json_tests.cpp
     guest_memory_tests.cpp
     webserver_memory_paging_tests.cpp
     guest_memory_callers_tests.cpp

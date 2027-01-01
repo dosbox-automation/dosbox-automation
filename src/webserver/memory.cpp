@@ -2,9 +2,10 @@
 // License: GPL-2.0-or-later. Contact: dosbox-automation-project@trinity2k.net
 //
 
-#include "webserver.h"
-#include "bridge.h"
 #include "private/memory.h"
+#include "bridge.h"
+#include "private/request_json.h"
+#include "webserver.h"
 
 #include <algorithm>
 #include <span>
@@ -217,7 +218,7 @@ void WriteMemoryCommand::Put(const httplib::Request& req, httplib::Response& res
 	std::string data;
 
 	if (req.get_header_value("Content-Type") == TypeJson) {
-		auto j = json::parse(req.body);
+		auto j = RequestJson::ParseBody(req.body);
 		data   = base64::from_base64(j.at("data").get<std::string>());
 
 	} else if (req.get_header_value("Content-Type") == TypeBinary) {
@@ -344,15 +345,19 @@ void SearchMemoryCommand::Execute()
 
 void SearchMemoryCommand::Post(const Request& req, Response& res)
 {
-	auto j = json::parse(req.body);
+	auto j = RequestJson::ParseBody(req.body);
 
-	const uint32_t value = j.at("value").get<uint32_t>();
-	const int width      = j.value("width", 1);
-	const uint32_t start = j.at("start").get<uint32_t>();
-	const uint32_t end   = j.at("end").get<uint32_t>();
+	const uint32_t value = RequestJson::RequireUint32(j, "value");
+	const auto width     = static_cast<int>(
+                RequestJson::IntegerOr(j, "width", 1, 1, 4));
+	const uint32_t start = RequestJson::RequireUint32(j, "start");
+	const uint32_t end   = RequestJson::RequireUint32(j, "end");
 
 	if (width != 1 && width != 2 && width != 4) {
 		throw std::invalid_argument("width must be 1, 2, or 4");
+	}
+	if (!RequestJson::FitsWidth(value, width)) {
+		throw RequestJson::FieldError("'value' does not fit the width");
 	}
 
 	constexpr uint32_t MaxSpan = 16 * 1024 * 1024;

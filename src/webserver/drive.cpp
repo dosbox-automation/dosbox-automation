@@ -4,6 +4,7 @@
 
 #include "drive.h"
 #include "bridge.h"
+#include "private/request_json.h"
 #include "webserver.h"
 
 #include "dos/drive_swap.h"
@@ -40,7 +41,7 @@ void DriveSwapCommand::Execute()
 
 void DriveSwapCommand::Post(const httplib::Request& req, httplib::Response& res)
 {
-	auto body = json::parse(req.body);
+	auto body = RequestJson::ParseBody(req.body);
 
 	if (!body.contains("drive") || !body.contains("image")) {
 		res.status = 400;

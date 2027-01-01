@@ -128,6 +128,8 @@ A="Authorization: Bearer $(cat token)"; U=http://127.0.0.1:8386/api/v1
 - Written back once per frame: between two frames the program can see its own
   value. Freeze the variable, not a copy (a frozen copy hides the mistake).
 - Freezes stay until cleared or the engine restarts.
+- The value has to fit the width: 300 with width 1 is a 400 from 0.86.1
+  (0.86.0 pinned the low byte, 44).
 - Release one by the body. `?address=0x12340` works from 0.86.0; 0.85.1 ignores
   it and clears all.
 

@@ -573,7 +573,9 @@
                 "properties": {
                   "addr": {
                     "type": "integer",
-                    "description": "Physical address."
+                    "minimum": 0,
+                    "maximum": 4294967295,
+                    "description": "Physical address. A fraction, a negative or a larger number is a 400, and so is an address beyond the guest's memory."
                   }
                 }
               },
@@ -1881,6 +1883,8 @@
                   },
                   "cps": {
                     "type": "number",
+                    "minimum": 1,
+                    "maximum": 1000,
                     "default": 30.0,
                     "description": "Characters per second."
                   }
@@ -2285,7 +2289,9 @@
                     "maximum": 65535
                   },
                   "value": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Must fit the width: 0..255 for 1, 0..65535 for 2."
                   },
                   "width": {
                     "type": "integer",
@@ -2373,7 +2379,9 @@
                   },
                   "value": {
                     "type": "integer",
-                    "description": "Value to set."
+                    "minimum": 0,
+                    "maximum": 4294967295,
+                    "description": "Value to set. A fraction, a negative or a larger number is a 400."
                   }
                 }
               },
@@ -3207,8 +3215,10 @@
         "description": "One input event. Unknown fields are rejected with a 400 naming the allowed fields for the event type.",
         "properties": {
           "t": {
-            "type": "integer",
-            "description": "Absolute position on the sequence timeline in milliseconds (recording format). Mutually exclusive with 'delay_ms'."
+            "type": "number",
+            "minimum": 0,
+            "maximum": 86400000,
+            "description": "Absolute position on the sequence timeline in milliseconds (recording format). Mutually exclusive with 'delay_ms'. The player waits 0 for a 't' below the previous event's. The waits of a sequence add up to a day at most (86400000 ms); a replay cannot be cancelled."
           },
           "type": {
             "type": "string",
@@ -3232,10 +3242,14 @@
           },
           "x_rel": {
             "type": "number",
+            "minimum": -65535,
+            "maximum": 65535,
             "description": "Horizontal mouse delta in pixels, positive right (mouse_move events). Mouse movement is relative only; there is no absolute positioning."
           },
           "y_rel": {
             "type": "number",
+            "minimum": -65535,
+            "maximum": 65535,
             "description": "Relative Y motion. Used by mouse_move."
           },
           "button": {
@@ -3249,23 +3263,31 @@
           },
           "delta": {
             "type": "number",
+            "minimum": -65535,
+            "maximum": 65535,
             "description": "Wheel delta. Used by mouse_wheel."
           },
           "delay_ms": {
             "type": "number",
             "minimum": 0,
-            "description": "Wait this many milliseconds after the previous event before firing (relative timing; the natural form for hand-written sequences). Mutually exclusive with 't'."
+            "maximum": 86400000,
+            "description": "Wait this many milliseconds after the previous event before firing (relative timing; the natural form for hand-written sequences). Mutually exclusive with 't'. The delays add up to a day at most."
           },
           "frame": {
             "type": "integer",
-            "description": "Frame number for frame-locked replay (recording format)."
+            "minimum": 0,
+            "description": "Frame number for frame-locked replay (recording format). The frames of one sequence span at most 6048000 (a day at 70 frames a second)."
           },
           "x_abs": {
             "type": "number",
+            "minimum": -65535,
+            "maximum": 65535,
             "description": "Recording metadata; not used for injection."
           },
           "y_abs": {
             "type": "number",
+            "minimum": -65535,
+            "maximum": 65535,
             "description": "Recording metadata; not used for injection."
           }
         }
@@ -3424,7 +3446,9 @@
         "properties": {
           "value": {
             "type": "integer",
-            "description": "Value to search for."
+            "minimum": 0,
+            "maximum": 4294967295,
+            "description": "Value to search for. Must fit the width."
           },
           "width": {
             "type": "integer",
@@ -3463,7 +3487,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 4294967295,
-            "description": "Value to pin."
+            "description": "Value to pin. Must fit the width."
           },
           "width": {
             "type": "integer",
@@ -3534,14 +3558,16 @@
         "properties": {
           "left": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 99.99
           },
           "right": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 99.99
           }
         },
-        "description": "Linear gain: 1.0 is unity, 0.0 silence, above 1.0 amplifies."
+        "description": "Linear gain: 1.0 is unity, 0.0 silence, above 1.0 amplifies, up to 99.99 (the MIXER command's 9999%)."
       },
       "MixerState": {
         "type": "object",

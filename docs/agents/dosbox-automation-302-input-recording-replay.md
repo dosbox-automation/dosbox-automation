@@ -147,7 +147,11 @@ curl -s -H "$A" -X POST -H 'Content-Type: application/json' --data-binary @repla
 | 400 `Unknown key: ...`, `Unknown button: ...` | name not in the tables |
 | 400 `A key event needs 'key'. ...` | a key event without a key name |
 | 400 `A delay event needs 'delay_ms' or 't'` | `{"type": "delay"}` without a time |
-| 400 `'delay_ms' must not be negative`, `'t' must not be negative` | |
+| 400 `'delay_ms' must be a number in 0..86400000`, same for `'t'` | a negative or an overlong time (a `t` below the previous event's plays at once) |
+| 400 `the sequence must end within a day` | the waits add up past 86,400,000 ms |
+| 400 `the frames must end within a day at 70 frames a second` | the frames span more than 6,048,000 |
+| 400 `'x_rel' must be a number in -65535..65535` | mouse numbers, `delta` too |
+| 400 `'frame' must be an unsigned integer` | a fraction or a negative frame |
 | 409 `Replay already in progress` | a replay of the same kind runs |
 
 Frame-exact input that reacts to the screen: Lua (301).

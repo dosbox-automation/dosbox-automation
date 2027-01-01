@@ -104,6 +104,10 @@ public:
 	{
 		return not_mapped_at;
 	}
+	bool Succeeded() const
+	{
+		return success;
+	}
 
 private:
 	std::optional<PhysPt> not_mapped_at = {};

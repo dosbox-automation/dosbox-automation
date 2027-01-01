@@ -1219,9 +1219,12 @@ class Workbench {
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     await this.api('/api/v1/memory/' + addr, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: btoa(bin) }) });
   }
+  // The engine refuses a value wider than its entry; the page writes the
+  // entry's low bytes itself, so the freeze pins the same bytes.
   async serverFreeze(addr, val, w, on) {
     if (!this.live) return;
-    if (on) await this.api('/api/v1/memory/freeze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address: addr, value: val, width: w }) });
+    const pinned = w >= 4 ? val >>> 0 : (val & ((1 << (8 * w)) - 1)) >>> 0;
+    if (on) await this.api('/api/v1/memory/freeze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address: addr, value: pinned, width: w }) });
     else await this.api('/api/v1/memory/freeze', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address: addr }) });
   }
   onConnect = async () => {
@@ -1681,12 +1684,12 @@ class Workbench {
     const next = s.entries.slice();
     next[i] = Object.assign({}, e, { frozen: on, freezeBytes: fb });
     this.setState({ entries: next, log: (on ? 'froze ' : 'released ') + (e.desc || this.hx(e.addr)) });
-    if (e.kind === 'num') this.serverFreeze(e.addr, this.parse(e.value) || 0, e.width, on).catch(() => {});
+    if (e.kind === 'num') this.serverFreeze(e.addr, this.parse(e.value) || 0, e.width, on).catch(err => this.setState({ log: 'freeze failed: ' + err.message }));
   }
   onFreezeAll = () => {
     const any = this.state.entries.some(e => !e.frozen);
     const next = this.state.entries.map(e => Object.assign({}, e, { frozen: any, freezeBytes: any ? this.entryBytes(e, e.value) : null }));
-    next.forEach(e => { if (e.kind === 'num') this.serverFreeze(e.addr, this.parse(e.value) || 0, e.width, any).catch(() => {}); });
+    next.forEach(e => { if (e.kind === 'num') this.serverFreeze(e.addr, this.parse(e.value) || 0, e.width, any).catch(err => this.setState({ log: 'freeze failed: ' + err.message })); });
     this.setState({ entries: next, log: any ? 'froze all' : 'released all' });
   };
   async refreshEntries() {
@@ -1795,7 +1798,7 @@ class Workbench {
           n[i] = Object.assign({}, e, { value: ev.target.value, freezeBytes: e.frozen ? b : null });
           this.setState({ entries: n, log: 'wrote ' + ev.target.value + ' → ' + this.hx(e.addr) });
           this.writeBytes(e.addr, b).catch(err => this.setState({ log: 'write failed: ' + err.message }));
-          if (e.frozen && e.kind === 'num') this.serverFreeze(e.addr, this.parse(ev.target.value) || 0, e.width, true).catch(() => {});
+          if (e.frozen && e.kind === 'num') this.serverFreeze(e.addr, this.parse(ev.target.value) || 0, e.width, true).catch(err => this.setState({ log: 'freeze failed: ' + err.message }));
         },
         onkeydown: (ev) => { if (ev.key === 'Enter') ev.target.blur(); } });
       const descInput = el('input', { class: 'ct-desc', value: e.desc,

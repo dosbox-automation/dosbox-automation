@@ -4,6 +4,7 @@
 
 #include "capture.h"
 #include "bridge.h"
+#include "private/request_json.h"
 #include "webserver.h"
 
 #include "capture/capture.h"
@@ -31,7 +32,7 @@ void CaptureStartCommand::Post(const httplib::Request& req, httplib::Response& r
 	// captured, matching the pre-mode behaviour
 	std::string mode_str = "raw";
 	if (!req.body.empty()) {
-		const auto j = json::parse(req.body);
+		const auto j = RequestJson::ParseBody(req.body);
 		mode_str     = j.value("mode", "raw");
 	}
 
@@ -159,7 +160,7 @@ void AudioCaptureStartCommand::Post(const httplib::Request& req, httplib::Respon
 	AudioCaptureStartCommand cmd;
 
 	if (!req.body.empty()) {
-		const auto j = json::parse(req.body);
+		const auto j    = RequestJson::ParseBody(req.body);
 		cmd.output_path = j.value("path", "");
 	}
 
@@ -299,7 +300,7 @@ void CaptureCompressionSetCommand::Put(const httplib::Request& req, httplib::Res
 {
 	CaptureCompressionSetCommand cmd;
 
-	const auto j = json::parse(req.body);
+	const auto j = RequestJson::ParseBody(req.body);
 
 	if (!j.contains("raw") && !j.contains("rendered")) {
 		res.status = 400;

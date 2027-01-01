@@ -3,6 +3,7 @@
 //
 
 #include "private/freeze.h"
+#include "private/request_json.h"
 #include "webserver.h"
 
 #include "hardware/guest_memory.h"
@@ -12,7 +13,6 @@
 
 #include <charconv>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <string_view>
 #include <system_error>
@@ -92,39 +92,14 @@ void ApplyFreezes()
 	}
 }
 
-// get<uint32_t>() truncates a float and wraps a negative or larger number.
-static std::optional<uint32_t> json_uint32(const json& j)
-{
-	if (!j.is_number_unsigned()) {
-		return {};
-	}
-	const auto number = j.get<uint64_t>();
-	if (number > std::numeric_limits<uint32_t>::max()) {
-		return {};
-	}
-	return static_cast<uint32_t>(number);
-}
-
 void FreezeHandlers::Post(const Request& req, Response& res)
 {
-	const auto j = json::parse(req.body);
+	const auto j = RequestJson::ParseBody(req.body);
 
-	const auto address = j.is_object() ? json_uint32(j.at("address"))
-	                                   : std::nullopt;
-	const auto value = j.is_object() ? json_uint32(j.at("value")) : std::nullopt;
-	const auto width_arg = j.is_object() && j.contains("width")
-	                             ? json_uint32(j.at("width"))
-	                             : std::optional<uint32_t>(1);
-	if (!address || !value) {
-		res.status = 400;
-		json err;
-		err["error"] = "address and value must be unsigned 32-bit integers";
-		send_json(res, err);
-		return;
-	}
-	const int width = width_arg && *width_arg <= 4
-	                        ? static_cast<int>(*width_arg)
-	                        : 0;
+	const auto address = RequestJson::RequireUint32(j, "address");
+	const auto value   = RequestJson::RequireUint32(j, "value");
+	const auto width   = static_cast<int>(
+                RequestJson::IntegerOr(j, "width", 1, 1, 4));
 
 	if (width != 1 && width != 2 && width != 4) {
 		res.status = 400;
@@ -133,10 +108,13 @@ void FreezeHandlers::Post(const Request& req, Response& res)
 		send_json(res, err);
 		return;
 	}
+	if (!RequestJson::FitsWidth(value, width)) {
+		throw RequestJson::FieldError("'value' does not fit the width");
+	}
 
 	const uint64_t mem_total = static_cast<uint64_t>(MEM_TotalPages()) *
 	                           MemPageSize;
-	if (uint64_t{*address} + static_cast<uint64_t>(width) > mem_total) {
+	if (uint64_t{address} + static_cast<uint64_t>(width) > mem_total) {
 		res.status = 400;
 		json err;
 		err["error"] = "address out of range";
@@ -144,7 +122,7 @@ void FreezeHandlers::Post(const Request& req, Response& res)
 		return;
 	}
 
-	if (!FreezeRegistry::Instance().Add(*address, *value, width)) {
+	if (!FreezeRegistry::Instance().Add(address, value, width)) {
 		res.status = 409;
 		json err;
 		err["error"] = "freeze limit reached (" +
@@ -155,8 +133,8 @@ void FreezeHandlers::Post(const Request& req, Response& res)
 
 	json result;
 	result["status"]  = "ok";
-	result["address"] = *address;
-	result["value"]   = *value;
+	result["address"] = address;
+	result["value"]   = value;
 	result["width"]   = width;
 	send_json(res, result);
 }
@@ -211,9 +189,9 @@ void FreezeHandlers::Delete(const Request& req, Response& res)
 			address = parse_address(req.get_param_value("address"));
 		}
 	} else if (has_body && !req.is_multipart_form_data()) {
-		const auto j = json::parse(req.body);
+		const auto j = RequestJson::ParseBody(req.body);
 		if (j.is_object() && j.size() == 1 && j.contains("address")) {
-			address = json_uint32(j.at("address"));
+			address = RequestJson::OptionalUint32(j, "address");
 		}
 	}
 	if (!address && (has_query || has_body)) {

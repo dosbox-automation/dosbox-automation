@@ -4,6 +4,7 @@
 
 #include "mixer.h"
 #include "bridge.h"
+#include "private/request_json.h"
 #include "webserver.h"
 
 #include "audio/mixer.h"
@@ -13,6 +14,9 @@
 using json = nlohmann::json;
 
 namespace Webserver {
+
+// The MIXER command's limit, 9999 percent.
+constexpr double MaxApiVolumeGain = 99.99;
 
 // --- MixerStatusCommand ---
 
@@ -86,7 +90,7 @@ void MixerSetVolumeCommand::Put(const httplib::Request& req, httplib::Response& 
 {
 	MixerSetVolumeCommand cmd;
 
-	const auto j = json::parse(req.body);
+	const auto j = RequestJson::ParseBody(req.body);
 
 	if (!j.contains("left") || !j.contains("right")) {
 		res.status = 400;
@@ -104,16 +108,10 @@ void MixerSetVolumeCommand::Put(const httplib::Request& req, httplib::Response& 
 		return;
 	}
 
-	cmd.volume.left  = j["left"].get<float>();
-	cmd.volume.right = j["right"].get<float>();
-
-	if (cmd.volume.left < 0.0f || cmd.volume.right < 0.0f) {
-		res.status = 400;
-		json err;
-		err["error"] = "volume values must be non-negative";
-		send_json(res, err);
-		return;
-	}
+	cmd.volume.left = static_cast<float>(
+	        RequestJson::RequireNumber(j, "left", 0.0, MaxApiVolumeGain));
+	cmd.volume.right = static_cast<float>(
+	        RequestJson::RequireNumber(j, "right", 0.0, MaxApiVolumeGain));
 
 	cmd.WaitForCompletion(500);
 
@@ -209,7 +207,7 @@ void MixerSetChannelVolumeCommand::Put(const httplib::Request& req, httplib::Res
 		return;
 	}
 
-	const auto j = json::parse(req.body);
+	const auto j = RequestJson::ParseBody(req.body);
 
 	if (!j.contains("left") || !j.contains("right")) {
 		res.status = 400;
@@ -227,16 +225,10 @@ void MixerSetChannelVolumeCommand::Put(const httplib::Request& req, httplib::Res
 		return;
 	}
 
-	cmd.volume.left  = j["left"].get<float>();
-	cmd.volume.right = j["right"].get<float>();
-
-	if (cmd.volume.left < 0.0f || cmd.volume.right < 0.0f) {
-		res.status = 400;
-		json err;
-		err["error"] = "volume values must be non-negative";
-		send_json(res, err);
-		return;
-	}
+	cmd.volume.left = static_cast<float>(
+	        RequestJson::RequireNumber(j, "left", 0.0, MaxApiVolumeGain));
+	cmd.volume.right = static_cast<float>(
+	        RequestJson::RequireNumber(j, "right", 0.0, MaxApiVolumeGain));
 
 	cmd.WaitForCompletion(500);
 

@@ -4,6 +4,7 @@
 
 #include "input.h"
 #include "bridge.h"
+#include "private/request_json.h"
 #include "webserver.h"
 
 #include "augra/log.h"
@@ -25,6 +26,7 @@
 #include <mutex>
 #include <queue>
 #include <unordered_map>
+#include <utility>
 
 using json = nlohmann::json;
 
@@ -285,6 +287,17 @@ void InputSequenceCommand::ExecutePicBased()
 	}
 }
 
+// The first event with a frame or a time; events before it play at once.
+static std::pair<uint64_t, double> frame_replay_base(const std::vector<InputEvent>& events)
+{
+	for (const auto& ev : events) {
+		if (ev.frame > 0 || ev.t_ms > 0) {
+			return {ev.frame, ev.t_ms};
+		}
+	}
+	return {0, 0.0};
+}
+
 void InputSequenceCommand::ExecuteFrameBased()
 {
 	std::lock_guard<std::mutex> lock(frame_replay_mutex);
@@ -294,20 +307,9 @@ void InputSequenceCommand::ExecuteFrameBased()
 		return;
 	}
 
-	/* Normalize frames and timestamps so the first event is at frame 0,
-	   t=0. The recording stores values relative to recording start, but
-	   there's dead time between "start recording" and the first actual
-	   input. Stripping that offset makes replay independent of when the API
-	   call lands relative to the game boot sequence. */
-	uint64_t frame_base = 0;
-	double t_base       = 0;
-	for (const auto& ev : events) {
-		if (ev.frame > 0 || ev.t_ms > 0) {
-			frame_base = ev.frame;
-			t_base     = ev.t_ms;
-			break;
-		}
-	}
+	// A recording starts before its first input; without that offset the
+	// replay does not depend on when the call lands in the game's boot.
+	const auto [frame_base, t_base] = frame_replay_base(events);
 
 	for (auto& ev : events) {
 		ev.frame = (ev.frame >= frame_base) ? ev.frame - frame_base : 0;
@@ -331,9 +333,20 @@ void InputSequenceCommand::ExecuteFrameBased()
 	}
 }
 
+// A running replay cannot be cancelled, so a sequence ends within a day.
+constexpr double MaxSequenceMs       = 24.0 * 60 * 60 * 1000;
+constexpr uint64_t MaxSequenceFrames = uint64_t{24} * 60 * 60 * 70;
+
+static float MouseNumber(const json& event, const std::string_view key)
+{
+	constexpr double MaxMouseNumber = 65535.0;
+	return static_cast<float>(
+	        RequestJson::NumberOr(event, key, 0.0, -MaxMouseNumber, MaxMouseNumber));
+}
+
 void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& res)
 {
-	auto body = json::parse(req.body);
+	auto body = RequestJson::ParseBody(req.body);
 
 	if (!body.contains("events") || !body["events"].is_array()) {
 		res.status = 400;
@@ -390,6 +403,8 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 
 	// Running timeline position for 'delay_ms' (relative) timing
 	double cumulative_t_ms = 0.0;
+	double played_ms       = 0.0;
+	double last_t_ms       = 0.0;
 
 	for (const auto& jev : body["events"]) {
 		InputEvent ev = {};
@@ -434,32 +449,27 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 			return;
 		}
 		if (jev.contains("t")) {
-			ev.t_ms = jev["t"].get<double>();
-			if (ev.t_ms < 0) {
-				res.status = 400;
-				json err;
-				err["error"] = "'t' must not be negative";
-				send_json(res, err);
-				return;
-			}
+			ev.t_ms = RequestJson::RequireNumber(jev, "t", 0.0, MaxSequenceMs);
 			cumulative_t_ms = ev.t_ms;
 		} else if (jev.contains("delay_ms")) {
-			const auto delay_ms = jev["delay_ms"].get<double>();
-			if (delay_ms < 0) {
-				res.status = 400;
-				json err;
-				err["error"] = "'delay_ms' must not be negative";
-				send_json(res, err);
-				return;
-			}
-			cumulative_t_ms += delay_ms;
+			cumulative_t_ms += RequestJson::RequireNumber(
+			        jev, "delay_ms", 0.0, MaxSequenceMs);
 			ev.t_ms = cumulative_t_ms;
 		} else {
 			// No timing given: fire at the current timeline position
 			ev.t_ms = cumulative_t_ms;
 		}
-		if (jev.contains("frame")) {
-			ev.frame = jev["frame"].get<uint64_t>();
+		// The player waits from each event to the next and 0 for a 't'
+		// that went back (auto cycles can record one); the day limit
+		// counts those waits.
+		played_ms += std::max(ev.t_ms - last_t_ms, 0.0);
+		last_t_ms = ev.t_ms;
+		if (played_ms > MaxSequenceMs) {
+			throw RequestJson::FieldError(
+			        "the sequence must end within a day");
+		}
+		if (const auto frame = RequestJson::OptionalUint64(jev, "frame")) {
+			ev.frame = *frame;
 		}
 
 		if (type_str == "key") {
@@ -485,10 +495,10 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 			ev.pressed = jev.value("pressed", true);
 		} else if (type_str == "mouse_move") {
 			ev.type  = InputEvent::Type::MouseMove;
-			ev.x_rel = jev.value("x_rel", 0.0f);
-			ev.y_rel = jev.value("y_rel", 0.0f);
-			ev.x_abs = jev.value("x_abs", 0.0f);
-			ev.y_abs = jev.value("y_abs", 0.0f);
+			ev.x_rel = MouseNumber(jev, "x_rel");
+			ev.y_rel = MouseNumber(jev, "y_rel");
+			ev.x_abs = MouseNumber(jev, "x_abs");
+			ev.y_abs = MouseNumber(jev, "y_abs");
 		} else if (type_str == "mouse_button") {
 			ev.type    = InputEvent::Type::MouseButton;
 			ev.button  = jev.value("button", "left");
@@ -502,7 +512,7 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 			}
 		} else if (type_str == "mouse_wheel") {
 			ev.type        = InputEvent::Type::MouseWheel;
-			ev.wheel_delta = jev.value("delta", 0.0f);
+			ev.wheel_delta = MouseNumber(jev, "delta");
 		} else if (type_str == "delay") {
 			ev.type = InputEvent::Type::Delay;
 			if (!jev.contains("t") && !jev.contains("delay_ms")) {
@@ -528,6 +538,15 @@ void InputSequenceCommand::Post(const httplib::Request& req, httplib::Response& 
 		if (jev.contains("frame")) {
 			has_frame_data = true;
 			break;
+		}
+	}
+	if (has_frame_data) {
+		const auto base = frame_replay_base(events).first;
+		for (const auto& ev : events) {
+			if (ev.frame > base && ev.frame - base > MaxSequenceFrames) {
+				throw RequestJson::FieldError(
+				        "the frames must end within a day at 70 frames a second");
+			}
 		}
 	}
 
@@ -994,7 +1013,7 @@ void InputTypeCommand::Execute()
 
 void InputTypeCommand::Post(const httplib::Request& req, httplib::Response& res)
 {
-	auto body = json::parse(req.body);
+	auto body = RequestJson::ParseBody(req.body);
 
 	if (!body.contains("text") || !body["text"].is_string()) {
 		res.status = 400;
@@ -1016,7 +1035,7 @@ void InputTypeCommand::Post(const httplib::Request& req, httplib::Response& res)
 		return;
 	}
 
-	const double cps = body.value("cps", 30.0);
+	const double cps = RequestJson::NumberOr(body, "cps", 30.0, 1.0, 1000.0);
 
 	InputTypeCommand cmd(ExpandTextToEvents(text, cps));
 	cmd.WaitForCompletion(5000);
